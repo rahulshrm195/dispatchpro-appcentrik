@@ -19,7 +19,8 @@ rules_version = '2';
 //   • Nobody can change their own role / tenantId (no self-promotion to admin or superadmin).
 //   • Deactivated users (disabled: true) are locked out of all tenant data.
 //   • Deactivated tenants (active: false) are locked out of all tenant data.
-//   • Godown Staff may create regular orders (status New only) and add customers.
+//   • Godown Staff may create regular orders (status New only) and add customers,
+//     only when Super Admin has set tenants/{t}.godownCreateOrders = true.
 //   • Each godown role can only make its own status changes
 //     (manager: new→accepted, ready→dispatched; floor: accepted→prep, prep→ready).
 //   • Orders cannot be deleted from the client.
@@ -62,6 +63,12 @@ service cloud.firestore {
     }
     function isTenantAdmin() {
       return hasProfile() && me().role == 'admin' && member(me().tenantId);
+    }
+    // Super Admin switch on the tenant doc: Godown Staff may create orders.
+    // Default OFF — the field must exist and be true.
+    function godownCanCreate(t) {
+      return exists(/databases/$(database)/documents/tenants/$(t))
+          && get(/databases/$(database)/documents/tenants/$(t)).data.get('godownCreateOrders', false) == true;
     }
     function changedOnly(keys) {
       return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
@@ -111,8 +118,9 @@ service cloud.firestore {
 
         allow create: if (hasRole(t, ['admin', 'office'])
                           && request.resource.data.status in ['new', 'hold', 'project'])
-                      // Godown Staff: regular orders only, always starting as New
-                      || (hasRole(t, ['manager'])
+                      // Godown Staff: only when switched on for this business,
+                      // regular orders only, always starting as New
+                      || (hasRole(t, ['manager']) && godownCanCreate(t)
                           && request.resource.data.status == 'new'
                           && request.resource.data.get('orderType', 'regular') == 'regular');
 
@@ -135,13 +143,15 @@ service cloud.firestore {
 
       // ── Order number counter ───────────────────────────────────────────────
       match /meta/{docId} {
-        allow read, write: if hasRole(t, ['admin', 'office', 'manager']);
+        allow read, write: if hasRole(t, ['admin', 'office'])
+                           || (hasRole(t, ['manager']) && godownCanCreate(t));
       }
 
       // ── Customers ──────────────────────────────────────────────────────────
       match /customers/{customerId} {
         allow read: if member(t);
-        allow create: if hasRole(t, ['admin', 'office', 'manager']);
+        allow create: if hasRole(t, ['admin', 'office'])
+                      || (hasRole(t, ['manager']) && godownCanCreate(t));
         // Only the name can be edited — phone is locked to protect order history.
         allow update: if hasRole(t, ['admin']) && changedOnly(['name']);
         allow delete: if false;
@@ -150,7 +160,8 @@ service cloud.firestore {
       // ── Laminate autocomplete library ──────────────────────────────────────
       match /laminates/{lamId} {
         allow read: if member(t);
-        allow create: if hasRole(t, ['admin', 'office', 'manager']);
+        allow create: if hasRole(t, ['admin', 'office'])
+                      || (hasRole(t, ['manager']) && godownCanCreate(t));
         allow update, delete: if false;
       }
 

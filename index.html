@@ -386,9 +386,19 @@ const app2 = initializeApp({
 const auth2 = getAuth(app2);
 
 // ─── VERSION ─────────────────────────────────────────────────────────────────
-const APP_VERSION = 'v1.3.30';
+const APP_VERSION = 'v1.3.31';
 const APP_BUILD   = '5 Dec 2026';
 const CHANGELOG = [
+  {
+    version: 'v1.3.31',
+    date: '5 Dec 2026',
+    tag: 'New Feature',
+    changes: [
+      'Super Admin: new per-business switch "Godown Staff can create orders" on each tenant card (default OFF)',
+      'Turning it off hides the + button on Godown Staff phones within seconds — no logout needed',
+      'The switch is also enforced by the server security rules',
+    ]
+  },
   {
     version: 'v1.3.30',
     date: '5 Dec 2026',
@@ -976,6 +986,8 @@ let historyQueue = null;    // Promise chain so history loads never overlap
 let doneCache = [];         // Manager Done tab — latest dispatched orders (live, limited)
 let unsubDone = null;
 let doneHasMore = false;
+let tenantSettings = {};    // Live copy of this business's tenant doc (feature switches)
+let unsubTenant = null;
 let customersCache = [];
 let laminatesCache = [];
 let usersCache = [];
@@ -1347,6 +1359,8 @@ async function doLogin() {
 async function doLogout() {
   if (unsubOrders) unsubOrders();
   if (unsubDone) { unsubDone(); unsubDone = null; }
+  if (unsubTenant) { unsubTenant(); unsubTenant = null; }
+  tenantSettings = {};
   if (unsubCustomers) unsubCustomers();
   if (unsubNotes) unsubNotes();
   doneCache = []; doneHasMore = false; donePageCount = 1;
@@ -1426,7 +1440,7 @@ function setupApp() {
       { icon:'✅', label:'Done', view: renderManagerDone },
       { icon:'📝', label:'Notes', view: renderNotes },
     ];
-    subscribeOrders(); subscribeDone(); subscribeCustomers(); subscribeLaminates(); subscribeNotes();
+    subscribeTenantSettings(); subscribeOrders(); subscribeDone(); subscribeCustomers(); subscribeLaminates(); subscribeNotes();
   } else if (role === 'floor') {
     tabs = [
       { icon:'📥', label:'To Pack', view: renderFloorToPack },
@@ -1455,10 +1469,11 @@ function updateFAB(tabIndex) {
   const fab = document.getElementById('fabBtn');
   if (!fab) return;
   const role = currentProfile?.role;
-  // Show FAB on the Orders tab for office and admin, and on the New tab for Godown Staff
+  // Show FAB on the Orders tab for office and admin, and on the New tab for
+  // Godown Staff when Super Admin has switched that on for this business
   const isOrdersTab = (role === 'office' && tabIndex === 0) ||
                       (role === 'admin' && tabIndex === 1) ||
-                      (role === 'manager' && tabIndex === 0);
+                      (role === 'manager' && tabIndex === 0 && godownCanCreateOrders());
   fab.classList.toggle('visible', isOrdersTab);
 }
 
@@ -1507,6 +1522,27 @@ function refreshCurrentTab() {
 }
 
 // ─── FIRESTORE SUBSCRIPTIONS ──────────────────────────────────────────────────
+// Per-business switch set by Super Admin. Default OFF when not set.
+function godownCanCreateOrders() {
+  return tenantSettings.godownCreateOrders === true;
+}
+
+// Live listener on this business's tenant doc (1 doc) — switch changes apply within seconds
+function subscribeTenantSettings() {
+  if (unsubTenant) unsubTenant();
+  unsubTenant = onSnapshot(doc(db, 'tenants', currentTenantId), s => {
+    const wasAllowed = godownCanCreateOrders();
+    tenantSettings = s.exists() ? s.data() : {};
+    updateFAB(currentTab);
+    // Switched off while a Godown Staff New Order form is open → close it
+    if (wasAllowed && !godownCanCreateOrders() && currentProfile?.role === 'manager'
+        && document.getElementById('nof-search')) {
+      closeForm();
+      showToast('Order creation has been turned off for Godown Staff');
+    }
+  }, e => console.log('Tenant settings listener error:', e.message));
+}
+
 function subscribeOrders() {
   if (unsubOrders) unsubOrders();
   const role = currentProfile.role;
@@ -2820,6 +2856,18 @@ function renderSuperTenants() {
             </div>
             <span class="tenant-status ${t.active!==false?'tenant-active':'tenant-inactive'}">${t.active!==false?'Active':'Inactive'}</span>
           </div>
+          <div style="margin-top:10px;display:flex;align-items:center;justify-content:space-between;gap:10px;
+            padding:9px 12px;background:var(--bg3);border-radius:var(--radius);">
+            <div>
+              <div style="font-size:13px;font-weight:500;color:var(--text);">Godown Staff can create orders</div>
+              <div style="font-size:11px;color:var(--text2);">${t.godownCreateOrders===true?'On — + button shown on their New tab':'Off — only Office and Admin create orders'}</div>
+            </div>
+            <button id="godown-create-${esc(t.id)}" onclick="toggleGodownCreate('${t.id}',${t.godownCreateOrders===true})"
+              style="flex-shrink:0;padding:7px 14px;border-radius:20px;font-size:12px;font-weight:600;cursor:pointer;
+              border:1.5px solid ${t.godownCreateOrders===true?'var(--green)':'var(--border2)'};
+              background:${t.godownCreateOrders===true?'var(--green)':'var(--bg2)'};
+              color:${t.godownCreateOrders===true?'white':'var(--text2)'};">${t.godownCreateOrders===true?'ON':'OFF'}</button>
+          </div>
           <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;">
             <button class="btn-outline" style="flex:1;padding:9px;font-size:12px;" onclick="openAddTenantUser('${t.id}',${jsArg(t.name)})">+ Add User</button>
             <button class="btn-outline" style="flex:1;padding:9px;font-size:12px;" onclick="viewTenantUsers('${t.id}',${jsArg(t.name)})">View Users</button>
@@ -3238,6 +3286,9 @@ window.selectOrderHold = (isHold) => {
 };
 
 window.openNewOrder = () => {
+  if (currentProfile?.role === 'manager' && !godownCanCreateOrders()) {
+    showToast('Order creation is turned off for Godown Staff'); updateFAB(currentTab); return;
+  }
   newOrderItems = [{ laminate: '', qty: '' }];
   document.getElementById('formContent').innerHTML = buildNewOrderForm();
   document.getElementById('formModal').classList.add('open');
@@ -3609,6 +3660,7 @@ window.submitNewOrder = async () => {
     const source = document.getElementById('nof-source').value;
     const notes = document.getElementById('nof-notes').value.trim();
     const regularOnly = currentProfile.role === 'manager';
+    if (regularOnly && !godownCanCreateOrders()) throw new Error('Godown order creation is off');
     const isHold = !regularOnly && document.getElementById('nof-ishold').value === 'true';
     const orderType = regularOnly ? 'regular' : (document.getElementById('nof-ordertype').value || 'regular');
     const isProject = orderType === 'project';
@@ -3978,6 +4030,17 @@ window.toggleTenant = async (tenantId, currentlyActive) => {
     renderTab(0);
   } catch(e) {
     showToast('Failed to update tenant');
+  }
+};
+
+window.toggleGodownCreate = async (tenantId, currentlyOn) => {
+  try {
+    await updateDoc(doc(db, 'tenants', tenantId), { godownCreateOrders: !currentlyOn });
+    tenantsCache = tenantsCache.map(t => t.id === tenantId ? { ...t, godownCreateOrders: !currentlyOn } : t);
+    showToast(currentlyOn ? 'Godown Staff order creation turned OFF' : 'Godown Staff order creation turned ON');
+    renderTab(0);
+  } catch(e) {
+    showToast('Failed to update setting');
   }
 };
 
