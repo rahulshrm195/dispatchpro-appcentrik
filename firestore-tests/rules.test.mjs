@@ -189,6 +189,8 @@ test('customers: office adds (godown staff only with switch on), only admin rena
   await assertFails(updateDoc(doc(as('mgrA'), 'tenants/acme/customers/c1'), { name: 'X' }));
   await assertFails(updateDoc(doc(as('officeA'), 'tenants/acme/customers/c1'), { name: 'X' }));
   await assertSucceeds(updateDoc(doc(as('adminA'), 'tenants/acme/customers/c1'), { name: 'Renamed' }));
+  await assertSucceeds(updateDoc(doc(as('adminA'), 'tenants/acme/customers/c1'), { name: 'Renamed 2', updatedAt: serverTimestamp() }));
+  await assertFails(updateDoc(doc(as('adminA'), 'tenants/acme/customers/c1'), { name: 'R3', updatedAt: serverTimestamp(), phone: '9111111111' }));
   await assertFails(updateDoc(doc(as('adminA'), 'tenants/acme/customers/c1'), { phone: '9111111111' }));
 });
 test('laminates: office/admin add (godown staff only with switch on), floor cannot', async () => {
