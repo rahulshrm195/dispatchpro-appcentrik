@@ -19,6 +19,7 @@ rules_version = '2';
 //   • Nobody can change their own role / tenantId (no self-promotion to admin or superadmin).
 //   • Deactivated users (disabled: true) are locked out of all tenant data.
 //   • Deactivated tenants (active: false) are locked out of all tenant data.
+//   • Godown Staff may create regular orders (status New only) and add customers.
 //   • Each godown role can only make its own status changes
 //     (manager: new→accepted, ready→dispatched; floor: accepted→prep, prep→ready).
 //   • Orders cannot be deleted from the client.
@@ -108,8 +109,12 @@ service cloud.firestore {
       match /orders/{orderId} {
         allow read: if member(t);
 
-        allow create: if hasRole(t, ['admin', 'office'])
-                      && request.resource.data.status in ['new', 'hold', 'project'];
+        allow create: if (hasRole(t, ['admin', 'office'])
+                          && request.resource.data.status in ['new', 'hold', 'project'])
+                      // Godown Staff: regular orders only, always starting as New
+                      || (hasRole(t, ['manager'])
+                          && request.resource.data.status == 'new'
+                          && request.resource.data.get('orderType', 'regular') == 'regular');
 
         // Office / admin: hold release, edit-on-hold, project dispatch, cancel.
         // Manager / floor: only their own step in the pipeline, only their fields.
@@ -130,13 +135,13 @@ service cloud.firestore {
 
       // ── Order number counter ───────────────────────────────────────────────
       match /meta/{docId} {
-        allow read, write: if hasRole(t, ['admin', 'office']);
+        allow read, write: if hasRole(t, ['admin', 'office', 'manager']);
       }
 
       // ── Customers ──────────────────────────────────────────────────────────
       match /customers/{customerId} {
         allow read: if member(t);
-        allow create: if hasRole(t, ['admin', 'office']);
+        allow create: if hasRole(t, ['admin', 'office', 'manager']);
         // Only the name can be edited — phone is locked to protect order history.
         allow update: if hasRole(t, ['admin']) && changedOnly(['name']);
         allow delete: if false;
@@ -145,7 +150,7 @@ service cloud.firestore {
       // ── Laminate autocomplete library ──────────────────────────────────────
       match /laminates/{lamId} {
         allow read: if member(t);
-        allow create: if hasRole(t, ['admin', 'office']);
+        allow create: if hasRole(t, ['admin', 'office', 'manager']);
         allow update, delete: if false;
       }
 
