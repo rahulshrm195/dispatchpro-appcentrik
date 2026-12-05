@@ -70,6 +70,33 @@ service cloud.firestore {
       return exists(/databases/$(database)/documents/tenants/$(t))
           && get(/databases/$(database)/documents/tenants/$(t)).data.get('godownCreateOrders', false) == true;
     }
+    // ── Server-side validation (field types and sizes) ──────────────────────
+    // The app checks forms too, but these run on Google's servers and can't be skipped.
+    function str(v, max) {
+      return v is string && v.size() <= max;
+    }
+    function optStr(d, k, max) {
+      return !(k in d) || d[k] == null || str(d[k], max);
+    }
+    function optList(d, k, max) {
+      return !(k in d) || (d[k] is list && d[k].size() <= max);
+    }
+    function validOrder(d) {
+      return str(d.get('orderId', ''), 40)
+          && d.status in ['new', 'hold', 'project', 'accepted', 'prep', 'ready', 'dispatched', 'cancelled']
+          && d.get('customer', {}) is map
+          && str(d.get('customer', {}).get('name', ''), 120)
+          && str(d.get('customer', {}).get('phone', ''), 20)
+          && d.get('items', []) is list && d.get('items', []).size() <= 200
+          && optList(d, 'notes', 20)
+          && optList(d, 'timeline', 300)
+          && optStr(d, 'vehicleNo', 30)
+          && optStr(d, 'source', 30)
+          && optStr(d, 'createdBy', 80)
+          && optStr(d, 'cancelReason', 80)
+          && optStr(d, 'cancelNotes', 500)
+          && (!('rollsPacked' in d) || (d.rollsPacked is int && d.rollsPacked >= 0 && d.rollsPacked <= 10000));
+    }
     function changedOnly(keys) {
       return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
     }
@@ -88,10 +115,12 @@ service cloud.firestore {
                   || (isTenantAdmin() && resource.data.tenantId == me().tenantId);
 
       // Admin adds team members to their own tenant only, never as superadmin.
-      allow create: if isSuper()
+      allow create: if str(request.resource.data.get('name', ''), 80)
+                    && str(request.resource.data.get('email', ''), 120)
+                    && (isSuper()
                     || (isTenantAdmin()
                         && request.resource.data.tenantId == me().tenantId
-                        && request.resource.data.role in ['admin', 'office', 'manager', 'floor']);
+                        && request.resource.data.role in ['admin', 'office', 'manager', 'floor']));
 
       // Admin can rename / (de)activate users in their tenant. Cannot change
       // role or tenantId, and cannot deactivate themselves.
@@ -99,6 +128,7 @@ service cloud.firestore {
                     || (isTenantAdmin()
                         && resource.data.tenantId == me().tenantId
                         && changedOnly(['name', 'disabled'])
+                        && str(request.resource.data.get('name', ''), 80)
                         && (uid != request.auth.uid
                             || !request.resource.data.diff(resource.data).affectedKeys().hasAny(['disabled'])));
 
@@ -132,17 +162,17 @@ service cloud.firestore {
       match /orders/{orderId} {
         allow read: if member(t);
 
-        allow create: if (hasRole(t, ['admin', 'office'])
+        allow create: if validOrder(request.resource.data) && ((hasRole(t, ['admin', 'office'])
                           && request.resource.data.status in ['new', 'hold', 'project'])
                       // Godown Staff: only when switched on for this business,
                       // regular orders only, always starting as New
                       || (hasRole(t, ['manager']) && godownCanCreate(t)
                           && request.resource.data.status == 'new'
-                          && request.resource.data.get('orderType', 'regular') == 'regular');
+                          && request.resource.data.get('orderType', 'regular') == 'regular'));
 
         // Office / admin: hold release, edit-on-hold, project dispatch, cancel.
         // Manager / floor: only their own step in the pipeline, only their fields.
-        allow update: if hasRole(t, ['admin', 'office'])
+        allow update: if validOrder(request.resource.data) && (hasRole(t, ['admin', 'office'])
                       || (hasRole(t, ['manager'])
                           && ((statusMove('new', 'accepted')
                                && changedOnly(['status', 'acceptedAt', 'timeline']))
@@ -152,7 +182,7 @@ service cloud.firestore {
                           && ((statusMove('accepted', 'prep')
                                && changedOnly(['status', 'prepAt', 'timeline']))
                            || (statusMove('prep', 'ready')
-                               && changedOnly(['status', 'rollsPacked', 'readyAt', 'timeline']))));
+                               && changedOnly(['status', 'rollsPacked', 'readyAt', 'timeline'])))));
 
         allow delete: if false;
       }
@@ -166,19 +196,23 @@ service cloud.firestore {
       // ── Customers ──────────────────────────────────────────────────────────
       match /customers/{customerId} {
         allow read: if member(t);
-        allow create: if hasRole(t, ['admin', 'office'])
-                      || (hasRole(t, ['manager']) && godownCanCreate(t));
+        allow create: if str(request.resource.data.get('name', ''), 120)
+                      && str(request.resource.data.get('phone', ''), 20)
+                      && (hasRole(t, ['admin', 'office'])
+                          || (hasRole(t, ['manager']) && godownCanCreate(t)));
         // Only the name can be edited — phone is locked to protect order history.
         // updatedAt lets other devices pick up a rename with a cheap delta sync.
-        allow update: if hasRole(t, ['admin']) && changedOnly(['name', 'updatedAt']);
+        allow update: if hasRole(t, ['admin']) && changedOnly(['name', 'updatedAt'])
+                      && str(request.resource.data.name, 120);
         allow delete: if false;
       }
 
       // ── Laminate autocomplete library ──────────────────────────────────────
       match /laminates/{lamId} {
         allow read: if member(t);
-        allow create: if hasRole(t, ['admin', 'office'])
-                      || (hasRole(t, ['manager']) && godownCanCreate(t));
+        allow create: if str(request.resource.data.get('name', ''), 80)
+                      && (hasRole(t, ['admin', 'office'])
+                          || (hasRole(t, ['manager']) && godownCanCreate(t)));
         allow update, delete: if false;
       }
 
@@ -186,10 +220,14 @@ service cloud.firestore {
       match /notes/{noteId} {
         allow read: if member(t);
         allow create: if hasRole(t, ['admin', 'office'])
-                      && request.resource.data.createdByUid == request.auth.uid;
+                      && request.resource.data.createdByUid == request.auth.uid
+                      && str(request.resource.data.get('text', ''), 2000)
+                      && request.resource.data.get('priority', 'normal') in ['normal', 'urgent'];
         allow update: if hasRole(t, ['admin', 'office'])
                       && resource.data.createdByUid == request.auth.uid
-                      && changedOnly(['text', 'priority', 'updatedAt']);
+                      && changedOnly(['text', 'priority', 'updatedAt'])
+                      && str(request.resource.data.get('text', ''), 2000)
+                      && request.resource.data.get('priority', 'normal') in ['normal', 'urgent'];
         allow delete: if hasRole(t, ['admin', 'office'])
                       && (resource.data.createdByUid == request.auth.uid || me().role == 'admin');
       }

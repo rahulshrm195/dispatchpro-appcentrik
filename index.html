@@ -2,6 +2,15 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8"/>
+<!-- Security: browsers may only load code from this site and Google/Firebase, and may only
+     send data to Firebase. Blocks injected scripts from calling home. (GitHub Pages can't
+     set HTTP headers, so this is the meta-tag form.) -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://www.google.com/recaptcha/; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com; frame-src https://dispatchpro-appcentrik.firebaseapp.com https://www.google.com/recaptcha/; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"/>
+<meta name="referrer" content="strict-origin-when-cross-origin"/>
+<script>
+  // Clickjacking guard: refuse to run inside another site's frame
+  if (window.top !== window.self) { document.documentElement.style.display = 'none'; try { window.top.location = window.location.href; } catch (e) {} }
+</script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
 <meta name="description" content="Laminate Order Management by AppCentrik"/>
 
@@ -27,7 +36,8 @@
 
 <title>DispatchPro</title>
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400;500;600&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet"/>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<!-- Chart.js served from this site (no third-party CDN that could be tampered with) -->
+<script src="vendor/chart-4.4.1.umd.js"></script>
 <style>
 :root {
   --bg:#f8f7f4;--bg2:#ffffff;--bg3:#f0ede8;
@@ -409,9 +419,23 @@ const app2 = initializeApp({
 const auth2 = getAuth(app2);
 
 // ─── VERSION ─────────────────────────────────────────────────────────────────
-const APP_VERSION = 'v1.3.34';
-const APP_BUILD   = '5 Dec 2026';
+const APP_VERSION = 'v1.3.35';
+const APP_BUILD   = '6 Dec 2026';
 const CHANGELOG = [
+  {
+    version: 'v1.3.35',
+    date: '6 Dec 2026',
+    tag: 'Security',
+    changes: [
+      'The server now refuses junk or oversized data (very long names, phone numbers, notes, vehicle numbers, unknown statuses), even from scripts that skip the app',
+      'Text boxes have matching length limits, so staff never hit a confusing save error',
+      'Laminate names and site labels on Godown and Floor cards are now always shown as plain text (closes a gap the v1.3.29 fix missed)',
+      'Content Security Policy added: the browser only loads code from DispatchPro and Google/Firebase',
+      'The app refuses to show inside another website\'s frame (stops click-tricking pages)',
+      'Charts library now ships with the app instead of loading from an outside site',
+      'New staff passwords must be at least 8 characters',
+    ]
+  },
   {
     version: 'v1.3.34',
     date: '6 Dec 2026',
@@ -2087,7 +2111,7 @@ window.openEditUser = (uid, currentName) => {
     <div id="editUserErr" class="err-msg"></div>
     <div class="form-group">
       <label class="form-label">Full name</label>
-      <input class="form-input" id="edit-user-name" value="${esc(currentName)}" placeholder="Enter name"/>
+      <input class="form-input" id="edit-user-name" maxlength="80" value="${esc(currentName)}" placeholder="Enter name"/>
     </div>
     <div class="action-row">
       <button class="btn-outline" onclick="closeForm()">Cancel</button>
@@ -2232,7 +2256,7 @@ window.openNewNote = () => {
     </div>
     <div class="form-group">
       <label class="form-label">Note</label>
-      <textarea class="form-input" id="note-text" rows="4" placeholder="e.g. AHG 142 — only 3 sheets left..." style="resize:vertical;min-height:100px;font-size:16px;"></textarea>
+      <textarea class="form-input" id="note-text" maxlength="2000" rows="4" placeholder="e.g. AHG 142 — only 3 sheets left..." style="resize:vertical;min-height:100px;font-size:16px;"></textarea>
     </div>
     <div class="action-row">
       <button class="btn-outline" onclick="closeForm()">Cancel</button>
@@ -2301,7 +2325,7 @@ window.openEditNote = (id) => {
     </div>
     <div class="form-group">
       <label class="form-label">Note</label>
-      <textarea class="form-input" id="note-text" rows="4" style="resize:vertical;min-height:100px;font-size:16px;">${esc(n.text||'')}</textarea>
+      <textarea class="form-input" id="note-text" maxlength="2000" rows="4" style="resize:vertical;min-height:100px;font-size:16px;">${esc(n.text||'')}</textarea>
     </div>
     <div class="action-row">
       <button class="btn-outline" onclick="closeForm()">Cancel</button>
@@ -2455,8 +2479,8 @@ function renderManagerNew() {
           </div>
           <div style="border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;margin:6px 0 8px;">
             ${(()=>{let idx=0;return (o.items||[]).map(i=>{
-              if(i.type==='separator') return '<div style="display:flex;align-items:center;gap:6px;padding:4px 12px;border-top:1px solid var(--border);background:var(--bg3);"><div style="flex:1;height:1px;background:var(--border2);"></div><span style="font-size:10px;font-weight:600;color:var(--text2);padding:1px 7px;background:var(--bg2);border:1px solid var(--border2);border-radius:20px;">'+i.label+'</span><div style="flex:1;height:1px;background:var(--border2);"></div></div>';
-              const row='<div style="display:flex;align-items:center;padding:8px 12px;background:'+(idx%2===0?'var(--bg2)':'var(--bg3)')+(idx>0?';border-top:1px solid var(--border)':'')+'"><span style="font-size:15px;font-weight:500;color:var(--text);">'+i.laminate+' × '+i.qty+' sheets</span></div>';
+              if(i.type==='separator') return '<div style="display:flex;align-items:center;gap:6px;padding:4px 12px;border-top:1px solid var(--border);background:var(--bg3);"><div style="flex:1;height:1px;background:var(--border2);"></div><span style="font-size:10px;font-weight:600;color:var(--text2);padding:1px 7px;background:var(--bg2);border:1px solid var(--border2);border-radius:20px;">'+esc(i.label)+'</span><div style="flex:1;height:1px;background:var(--border2);"></div></div>';
+              const row='<div style="display:flex;align-items:center;padding:8px 12px;background:'+(idx%2===0?'var(--bg2)':'var(--bg3)')+(idx>0?';border-top:1px solid var(--border)':'')+'"><span style="font-size:15px;font-weight:500;color:var(--text);">'+esc(i.laminate)+' × '+esc(i.qty)+' sheets</span></div>';
               idx++;return row;}).join('');})()}
           </div>
           ${o.notes?.length?`<div style="margin-top:8px;padding:8px 10px;background:var(--amber-bg);border-radius:8px;font-size:12px;color:var(--amber);font-weight:500;">📝 ${esc(o.notes.join(' · '))}</div>`:''}
@@ -2493,8 +2517,8 @@ function renderManagerDispatch() {
           </div>
           <div style="border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;margin:6px 0 8px;">
             ${(()=>{let idx=0;return (o.items||[]).map(i=>{
-              if(i.type==='separator') return '<div style="display:flex;align-items:center;gap:6px;padding:4px 12px;border-top:1px solid var(--border);background:var(--bg3);"><div style="flex:1;height:1px;background:var(--border2);"></div><span style="font-size:10px;font-weight:600;color:var(--text2);padding:1px 7px;background:var(--bg2);border:1px solid var(--border2);border-radius:20px;">'+i.label+'</span><div style="flex:1;height:1px;background:var(--border2);"></div></div>';
-              const row='<div style="display:flex;align-items:center;padding:8px 12px;background:'+(idx%2===0?'var(--bg2)':'var(--bg3)')+(idx>0?';border-top:1px solid var(--border)':'')+'"><span style="font-size:15px;font-weight:500;color:var(--text);">'+i.laminate+' × '+i.qty+' sheets</span></div>';
+              if(i.type==='separator') return '<div style="display:flex;align-items:center;gap:6px;padding:4px 12px;border-top:1px solid var(--border);background:var(--bg3);"><div style="flex:1;height:1px;background:var(--border2);"></div><span style="font-size:10px;font-weight:600;color:var(--text2);padding:1px 7px;background:var(--bg2);border:1px solid var(--border2);border-radius:20px;">'+esc(i.label)+'</span><div style="flex:1;height:1px;background:var(--border2);"></div></div>';
+              const row='<div style="display:flex;align-items:center;padding:8px 12px;background:'+(idx%2===0?'var(--bg2)':'var(--bg3)')+(idx>0?';border-top:1px solid var(--border)':'')+'"><span style="font-size:15px;font-weight:500;color:var(--text);">'+esc(i.laminate)+' × '+esc(i.qty)+' sheets</span></div>';
               idx++;return row;}).join('');})()}
           </div>
           <div style="margin:8px 0;padding:8px 10px;background:var(--green-bg);border-radius:8px;font-size:13px;color:var(--green);font-weight:500;">
@@ -2504,7 +2528,7 @@ function renderManagerDispatch() {
           ${getAgeHtml(o)}
           <div style="margin-top:10px;">
             <label class="form-label">Vehicle Number</label>
-            <input class="form-input" id="veh-${o.id}" placeholder="e.g. MH-04-AB-1234" value="${esc(o.vehicleNo||'')}" style="margin-bottom:8px;"/>
+            <input class="form-input" id="veh-${o.id}" maxlength="30" placeholder="e.g. MH-04-AB-1234" value="${esc(o.vehicleNo||'')}" style="margin-bottom:8px;"/>
             <button class="btn-green" style="width:100%;padding:12px;" onclick="dispatchOrder('${o.id}')">🚚 Dispatch Now</button>
           </div>
         </div>`).join('')
@@ -2589,8 +2613,8 @@ function renderFloorPacked() {
           <div style="border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;margin-bottom:10px;">
             ${(o.items||[]).filter(i=>i.type!=='separator').length===0?'':
               (()=>{let idx=0;return (o.items||[]).map(i=>{
-                if(i.type==='separator') return '<div style="display:flex;align-items:center;gap:6px;padding:4px 14px;background:var(--bg3);border-top:1px solid var(--border);"><div style="flex:1;height:1px;background:var(--border2);"></div><span style="font-size:10px;font-weight:600;color:var(--text2);padding:2px 8px;background:var(--bg2);border:1px solid var(--border2);border-radius:20px;">'+i.label+'</span><div style="flex:1;height:1px;background:var(--border2);"></div></div>';
-                const row='<div style="display:flex;align-items:center;padding:10px 14px;background:'+(idx%2===0?'var(--bg2)':'var(--bg3)')+(idx>0?';border-top:1px solid var(--border)':'')+'"><span style="font-size:16px;font-weight:500;color:var(--text);">'+i.laminate+' × '+i.qty+' sheets</span></div>';
+                if(i.type==='separator') return '<div style="display:flex;align-items:center;gap:6px;padding:4px 14px;background:var(--bg3);border-top:1px solid var(--border);"><div style="flex:1;height:1px;background:var(--border2);"></div><span style="font-size:10px;font-weight:600;color:var(--text2);padding:2px 8px;background:var(--bg2);border:1px solid var(--border2);border-radius:20px;">'+esc(i.label)+'</span><div style="flex:1;height:1px;background:var(--border2);"></div></div>';
+                const row='<div style="display:flex;align-items:center;padding:10px 14px;background:'+(idx%2===0?'var(--bg2)':'var(--bg3)')+(idx>0?';border-top:1px solid var(--border)':'')+'"><span style="font-size:16px;font-weight:500;color:var(--text);">'+esc(i.laminate)+' × '+esc(i.qty)+' sheets</span></div>';
                 idx++;return row;}).join('');})()}
             <div style="padding:8px 14px;background:var(--bg3);border-top:1px solid var(--border);"><span style="font-size:14px;font-weight:600;color:var(--text);">Total: ${totalSheets} sheets</span></div>
           </div>
@@ -3234,7 +3258,7 @@ window.openCancelOrder = (id) => {
     </div>
     <div class="form-group">
       <label class="form-label">Additional notes (optional)</label>
-      <input class="form-input" id="cancel-notes" placeholder="Any details..."/>
+      <input class="form-input" id="cancel-notes" maxlength="500" placeholder="Any details..."/>
     </div>
     <div class="action-row">
       <button class="btn-outline" onclick="closeForm()">Go Back</button>
@@ -3381,7 +3405,7 @@ window.openProjectDispatch = (id) => {
     <div id="projDispatchErr" class="err-msg"></div>
     <div class="form-group">
       <label class="form-label">Confirmation note <span style="font-weight:400;color:var(--text3);">(optional)</span></label>
-      <input class="form-input" id="projDispatchNote" placeholder="e.g. Delivered to site, confirmed by..."/>
+      <input class="form-input" id="projDispatchNote" maxlength="300" placeholder="e.g. Delivered to site, confirmed by..."/>
     </div>
     <div class="action-row">
       <button class="btn-outline" onclick="closeForm()">Cancel</button>
@@ -3564,11 +3588,11 @@ function buildNewOrderForm() {
       </div>
       <div class="form-group">
         <label class="form-label">Customer name</label>
-        <input class="form-input" id="nof-cname" placeholder="Business name"/>
+        <input class="form-input" id="nof-cname" maxlength="120" placeholder="Business name"/>
       </div>
       <div class="form-group">
         <label class="form-label">Phone</label>
-        <input class="form-input" id="nof-cphone" placeholder="10-digit mobile" type="tel"
+        <input class="form-input" id="nof-cphone" maxlength="15" placeholder="10-digit mobile" type="tel"
           oninput="this.value=parsePhone(this.value)"/>
       </div>
     </div>
@@ -3644,7 +3668,7 @@ function buildNewOrderForm() {
     </div>
     <div class="form-group">
       <label class="form-label">Notes (optional)</label>
-      <input class="form-input" id="nof-notes" placeholder="Any special instructions..."/>
+      <input class="form-input" id="nof-notes" maxlength="500" placeholder="Any special instructions..."/>
     </div>
     <div class="action-row">
       <button class="btn-outline" onclick="closeForm()">Cancel</button>
@@ -3951,15 +3975,15 @@ window.openNewUser = () => {
     <div id="userErr" class="err-msg"></div>
     <div class="form-group">
       <label class="form-label">Full name</label>
-      <input class="form-input" id="nu-name" placeholder="e.g. Ramesh Kumar"/>
+      <input class="form-input" id="nu-name" maxlength="80" placeholder="e.g. Ramesh Kumar"/>
     </div>
     <div class="form-group">
       <label class="form-label">Email</label>
-      <input class="form-input" id="nu-email" type="email" placeholder="ramesh@company.com"/>
+      <input class="form-input" id="nu-email" maxlength="120" type="email" placeholder="ramesh@company.com"/>
     </div>
     <div class="form-group">
       <label class="form-label">Password</label>
-      <input class="form-input" id="nu-pass" type="password" placeholder="Min 6 characters"/>
+      <input class="form-input" id="nu-pass" type="password" placeholder="Min 8 characters"/>
     </div>
     <div class="form-group">
       <label class="form-label">Role</label>
@@ -3983,7 +4007,7 @@ window.saveNewUser = async () => {
   const pass = document.getElementById('nu-pass').value;
   const role = document.getElementById('nu-role').value;
   if (!name||!email||!pass) { showErr('userErr','Fill in all fields'); return; }
-  if (pass.length < 6) { showErr('userErr','Password must be at least 6 characters'); return; }
+  if (pass.length < 8) { showErr('userErr','Password must be at least 8 characters'); return; }
   const btn = document.getElementById('saveUserBtn');
   btn.disabled = true; btn.textContent = 'Creating...';
   try {
@@ -4011,11 +4035,11 @@ window.openNewCustomer = () => {
     <div id="custErr" class="err-msg"></div>
     <div class="form-group">
       <label class="form-label">Business / customer name</label>
-      <input class="form-input" id="nc-name" placeholder="Sharma Interiors"/>
+      <input class="form-input" id="nc-name" maxlength="120" placeholder="Sharma Interiors"/>
     </div>
     <div class="form-group">
       <label class="form-label">Phone number</label>
-      <input class="form-input" id="nc-phone" placeholder="10-digit mobile" type="tel"/>
+      <input class="form-input" id="nc-phone" maxlength="15" placeholder="10-digit mobile" type="tel"/>
     </div>
     <div class="action-row">
       <button class="btn-outline" onclick="closeForm()">Cancel</button>
@@ -4114,7 +4138,7 @@ window.openEditCustomer = (id, currentName) => {
     <div id="editCustErr" class="err-msg"></div>
     <div class="form-group">
       <label class="form-label">Customer name</label>
-      <input class="form-input" id="edit-cust-name" value="${esc(currentName)}" placeholder="Business name"/>
+      <input class="form-input" id="edit-cust-name" maxlength="120" value="${esc(currentName)}" placeholder="Business name"/>
     </div>
     <div class="action-row">
       <button class="btn-outline" onclick="closeForm()">Cancel</button>
@@ -4159,15 +4183,15 @@ window.openNewTenant = () => {
     </div>
     <div class="form-group">
       <label class="form-label">Admin name</label>
-      <input class="form-input" id="nt-aname" placeholder="Owner / admin name"/>
+      <input class="form-input" id="nt-aname" maxlength="80" placeholder="Owner / admin name"/>
     </div>
     <div class="form-group">
       <label class="form-label">Admin email</label>
-      <input class="form-input" id="nt-aemail" type="email" placeholder="admin@business.com"/>
+      <input class="form-input" id="nt-aemail" maxlength="120" type="email" placeholder="admin@business.com"/>
     </div>
     <div class="form-group">
       <label class="form-label">Admin password</label>
-      <input class="form-input" id="nt-apass" type="password" placeholder="Min 6 characters"/>
+      <input class="form-input" id="nt-apass" type="password" placeholder="Min 8 characters"/>
     </div>
     <div class="action-row">
       <button class="btn-outline" onclick="closeForm()">Cancel</button>
@@ -4183,7 +4207,7 @@ window.saveNewTenant = async () => {
   const aemail = document.getElementById('nt-aemail').value.trim();
   const apass = document.getElementById('nt-apass').value;
   if (!name||!aname||!aemail||!apass) { showErr('tenantErr','Fill in all required fields'); return; }
-  if (apass.length < 6) { showErr('tenantErr','Password min 6 characters'); return; }
+  if (apass.length < 8) { showErr('tenantErr','Password must be at least 8 characters'); return; }
   const btn = document.getElementById('saveTenantBtn');
   btn.disabled = true; btn.textContent = 'Creating...';
   try {
@@ -4209,9 +4233,9 @@ window.openAddTenantUser = (tenantId, tenantName) => {
   document.getElementById('formContent').innerHTML = `
     <div class="modal-title">Add User to ${esc(tenantName)}</div>
     <div id="tuErr" class="err-msg"></div>
-    <div class="form-group"><label class="form-label">Name</label><input class="form-input" id="tu-name" placeholder="Full name"/></div>
-    <div class="form-group"><label class="form-label">Email</label><input class="form-input" id="tu-email" type="email" placeholder="Email"/></div>
-    <div class="form-group"><label class="form-label">Password</label><input class="form-input" id="tu-pass" type="password" placeholder="Min 6 chars"/></div>
+    <div class="form-group"><label class="form-label">Name</label><input class="form-input" id="tu-name" maxlength="80" placeholder="Full name"/></div>
+    <div class="form-group"><label class="form-label">Email</label><input class="form-input" id="tu-email" maxlength="120" type="email" placeholder="Email"/></div>
+    <div class="form-group"><label class="form-label">Password</label><input class="form-input" id="tu-pass" type="password" placeholder="Min 8 characters"/></div>
     <div class="form-group">
       <label class="form-label">Role</label>
       <select class="form-select" id="tu-role">
@@ -4234,6 +4258,7 @@ window.saveTenantUser = async (tenantId, tenantName) => {
   const pass = document.getElementById('tu-pass').value;
   const role = document.getElementById('tu-role').value;
   if (!name||!email||!pass) { showErr('tuErr','Fill all fields'); return; }
+  if (pass.length < 8) { showErr('tuErr','Password must be at least 8 characters'); return; }
   const btn = document.getElementById('saveTUBtn');
   btn.disabled=true; btn.textContent='Creating...';
   try {

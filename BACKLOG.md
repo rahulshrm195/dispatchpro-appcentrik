@@ -70,3 +70,19 @@ XSS, read costs, and Reports older than 60 days.
   screens, and iPhone home-screen mode.
 - [x] *(Checked with 3,000 customers + 3,000 orders: Customers 0.2 s, search 14 ms, Reports 27 ms)* **Large data.** Check Customers and Reports performance with a few
   thousand records.
+
+## 8. Security checklist (reviewed 6 Dec 2026, v1.3.35)
+
+Code side is done in v1.3.35 (server-side validation, CSP, frame guard, XSS gap,
+self-hosted Chart.js, 8-character passwords). These need the owner in a console:
+
+- [ ] **GitHub → Settings → Pages → tick "Enforce HTTPS".**
+- [ ] **Restrict the Firebase web API key** (Google Cloud console → APIs & Services
+  → Credentials → "Browser key"): HTTP referrers `dispatchpro.appcentrik.in/*` and
+  `dispatchpro-appcentrik.firebaseapp.com/*`; APIs: Identity Toolkit, Token Service,
+  Cloud Firestore, Firebase Installations.
+- [ ] **Firebase Auth → Settings:** password policy (min 8) and email-enumeration protection.
+- [ ] **App Check** (see section 3).
+- [ ] **Public repo:** GitHub Pages publishes every file here, including BACKLOG.md
+  and CLAUDE.md. Make the repo private (needs GitHub Pro for Pages) or move
+  internal notes elsewhere.
