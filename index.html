@@ -386,9 +386,21 @@ const app2 = initializeApp({
 const auth2 = getAuth(app2);
 
 // ─── VERSION ─────────────────────────────────────────────────────────────────
-const APP_VERSION = 'v1.3.29';
+const APP_VERSION = 'v1.3.30';
 const APP_BUILD   = '5 Dec 2026';
 const CHANGELOG = [
+  {
+    version: 'v1.3.30',
+    date: '5 Dec 2026',
+    tag: 'New Feature',
+    changes: [
+      'Godown Staff can now create orders — tap + on the New tab',
+      'Orders created by Godown Staff start as New (regular orders only — Hold and Project stay with Office/Admin)',
+      'Godown Staff can add a new customer while creating an order',
+      'A Godown Staff phone no longer gets a "New Order" alert for an order it just created itself',
+      'Fixed: New-customer phone box now cleans up spaces, dashes and +91 while typing (it was throwing an error)',
+    ]
+  },
   {
     version: 'v1.3.29',
     date: '5 Dec 2026',
@@ -1414,7 +1426,7 @@ function setupApp() {
       { icon:'✅', label:'Done', view: renderManagerDone },
       { icon:'📝', label:'Notes', view: renderNotes },
     ];
-    subscribeOrders(); subscribeDone(); subscribeNotes();
+    subscribeOrders(); subscribeDone(); subscribeCustomers(); subscribeLaminates(); subscribeNotes();
   } else if (role === 'floor') {
     tabs = [
       { icon:'📥', label:'To Pack', view: renderFloorToPack },
@@ -1443,9 +1455,10 @@ function updateFAB(tabIndex) {
   const fab = document.getElementById('fabBtn');
   if (!fab) return;
   const role = currentProfile?.role;
-  // Show FAB only on Orders tab for office and admin
+  // Show FAB on the Orders tab for office and admin, and on the New tab for Godown Staff
   const isOrdersTab = (role === 'office' && tabIndex === 0) ||
-                      (role === 'admin' && tabIndex === 1);
+                      (role === 'admin' && tabIndex === 1) ||
+                      (role === 'manager' && tabIndex === 0);
   fab.classList.toggle('visible', isOrdersTab);
 }
 
@@ -1534,8 +1547,10 @@ function subscribeOrders() {
   let prevAcceptedCount = 0;
   unsubOrders = onSnapshot(q, snap => {
     const newCache = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    // "New order" alerts ignore orders this user created themselves
+    const isAlertNew = o => o.status === 'new' && o.createdBy !== currentProfile?.name;
     if (!isFirstLoad && currentProfile) {
-      const newCount = newCache.filter(o=>o.status==='new').length;
+      const newCount = newCache.filter(isAlertNew).length;
       const acceptedCount = newCache.filter(o=>o.status==='accepted').length;
       // Notify manager when new order arrives
       if (currentProfile.role === 'manager' && newCount > prevNewCount) {
@@ -1556,7 +1571,7 @@ function subscribeOrders() {
       prevNewCount = newCount;
       prevAcceptedCount = acceptedCount;
     } else {
-      prevNewCount = newCache.filter(o=>o.status==='new').length;
+      prevNewCount = newCache.filter(isAlertNew).length;
       prevAcceptedCount = newCache.filter(o=>o.status==='accepted').length;
       isFirstLoad = false;
     }
@@ -3229,6 +3244,9 @@ window.openNewOrder = () => {
 };
 
 function buildNewOrderForm() {
+  // Godown Staff can create regular orders only (no Project, no Hold)
+  const regularOnly = currentProfile?.role === 'manager';
+  const hide = regularOnly ? ' style="display:none;"' : '';
   return `
     <div class="modal-title">New Order</div>
     <div id="orderErr" class="err-msg"></div>
@@ -3262,7 +3280,7 @@ function buildNewOrderForm() {
           oninput="this.value=parsePhone(this.value)"/>
       </div>
     </div>
-    <div class="form-group">
+    <div class="form-group" id="ordertype-group"${hide}>
       <label class="form-label">Order Type</label>
       <div style="display:flex;gap:8px;">
         <button id="type-regular" onclick="selectOrderType('regular')"
@@ -3302,7 +3320,7 @@ function buildNewOrderForm() {
       </div>
       <input type="hidden" id="nof-source" value="WhatsApp"/>
     </div>
-    <div class="form-group" id="hold-group">
+    <div class="form-group" id="hold-group"${hide}>
       <label class="form-label">Order Status</label>
       <div style="display:flex;gap:8px;">
         <button id="src-statusnew" onclick="selectOrderHold(false)"
@@ -3590,8 +3608,9 @@ window.submitNewOrder = async () => {
     const orderRef = doc(collection(db, 'tenants', currentTenantId, 'orders'));
     const source = document.getElementById('nof-source').value;
     const notes = document.getElementById('nof-notes').value.trim();
-    const isHold = document.getElementById('nof-ishold').value === 'true';
-    const orderType = document.getElementById('nof-ordertype').value || 'regular';
+    const regularOnly = currentProfile.role === 'manager';
+    const isHold = !regularOnly && document.getElementById('nof-ishold').value === 'true';
+    const orderType = regularOnly ? 'regular' : (document.getElementById('nof-ordertype').value || 'regular');
     const isProject = orderType === 'project';
     const finalStatus = isProject ? 'project' : (isHold ? 'hold' : 'new');
 
@@ -4052,6 +4071,7 @@ window.doLogin = doLogin;
 window.doLogout = doLogout;
 window.switchTab = switchTab;
 window.openNewOrder = window.openNewOrder;
+window.parsePhone = parsePhone; // used by the inline oninput on the new-customer phone field
 window.openNewTenant = window.openNewTenant;
 </script>
 
