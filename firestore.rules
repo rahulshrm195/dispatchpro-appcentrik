@@ -46,8 +46,11 @@ service cloud.firestore {
     function isSuper() {
       return hasProfile() && me().role == 'superadmin' && notDisabled();
     }
+    // A tenant counts as active unless its doc exists AND has active == false
+    // (a missing tenant doc must not lock that tenant's users out).
     function tenantActive(t) {
-      return get(/databases/$(database)/documents/tenants/$(t)).data.get('active', true) != false;
+      return !exists(/databases/$(database)/documents/tenants/$(t))
+          || get(/databases/$(database)/documents/tenants/$(t)).data.get('active', true) != false;
     }
     // Active user of an active tenant t
     function member(t) {

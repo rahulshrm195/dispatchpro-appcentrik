@@ -35,6 +35,7 @@ before(async () => {
       spareA:  { role: 'office',  tenantId: 'acme' },
       disabledA: { role: 'office', tenantId: 'acme', disabled: true },
       adminB:  { role: 'admin',   tenantId: 'beta' },
+      ghostUser: { role: 'office', tenantId: 'ghost' },
       deadUser:{ role: 'admin',   tenantId: 'dead' },
     };
     for (const [uid, d] of Object.entries(users)) await setDoc(doc(db, 'users', uid), { name: uid, email: `${uid}@x.test`, ...d });
@@ -42,6 +43,7 @@ before(async () => {
     for (const s of ['new', 'accepted', 'prep', 'ready']) await setDoc(doc(db, 'tenants/acme/orders', 'o_' + s), o(s));
     await setDoc(doc(db, 'tenants/beta/orders', 'b1'), o('new'));
     await setDoc(doc(db, 'tenants/dead/orders', 'd1'), o('new'));
+    await setDoc(doc(db, 'tenants/ghost/orders', 'g1'), o('new')); // tenant with no tenant doc
     await setDoc(doc(db, 'tenants/acme/customers', 'c1'), { name: 'Cust', phone: '9876543210' });
     await setDoc(doc(db, 'tenants/acme/notes', 'n_office'), { text: 'x', priority: 'normal', createdByUid: 'officeA' });
     await setDoc(doc(db, 'tenants/acme/notes', 'n_office2'), { text: 'y', priority: 'normal', createdByUid: 'officeA' });
@@ -75,6 +77,11 @@ test('deactivated user: can read own profile (for login message) but no tenant d
 test('deactivated tenant: can read tenant doc (for login message) but no data', async () => {
   await assertSucceeds(getDoc(doc(as('deadUser'), 'tenants/dead')));
   await assertFails(getDoc(doc(as('deadUser'), 'tenants/dead/orders/d1')));
+});
+
+test('tenant with no tenant doc is treated as active (no accidental lockout)', async () => {
+  await assertSucceeds(getDoc(doc(as('ghostUser'), 'tenants/ghost/orders/g1')));
+  await assertFails(getDoc(doc(as('ghostUser'), 'tenants/acme/orders/o_new')));
 });
 
 // ── Admin team management ─────────────────────────────────────────────────────
