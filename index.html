@@ -2,6 +2,15 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8"/>
+<!-- Security: browsers may only load code from this site and Google/Firebase, and may only
+     send data to Firebase. Blocks injected scripts from calling home. (GitHub Pages can't
+     set HTTP headers, so this is the meta-tag form.) -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://www.google.com/recaptcha/; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com; frame-src https://dispatchpro-appcentrik.firebaseapp.com https://www.google.com/recaptcha/; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"/>
+<meta name="referrer" content="strict-origin-when-cross-origin"/>
+<script>
+  // Clickjacking guard: refuse to run inside another site's frame
+  if (window.top !== window.self) { document.documentElement.style.display = 'none'; try { window.top.location = window.location.href; } catch (e) {} }
+</script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
 <meta name="description" content="Laminate Order Management by AppCentrik"/>
 
@@ -27,7 +36,8 @@
 
 <title>DispatchPro</title>
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400;500;600&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet"/>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<!-- Chart.js served from this site (no third-party CDN that could be tampered with) -->
+<script src="vendor/chart-4.4.1.umd.js"></script>
 <style>
 :root {
   --bg:#f8f7f4;--bg2:#ffffff;--bg3:#f0ede8;
@@ -314,6 +324,10 @@ transition:transform 0.15s;}
       <input class="form-input" id="loginPass" type="password" placeholder="••••••••" autocomplete="current-password"/>
     </div>
     <button class="btn-primary" id="loginBtn" onclick="doLogin()">Sign In</button>
+    <div id="loginInfo" style="display:none;font-size:12px;color:var(--green);background:var(--green-bg);padding:8px 12px;border-radius:var(--radius);margin-top:10px;"></div>
+    <div style="text-align:center;margin-top:12px;">
+      <button id="forgotBtn" onclick="doForgotPassword()" style="background:none;border:none;color:var(--text2);font-size:12px;text-decoration:underline;cursor:pointer;font-family:inherit;">Forgot password?</button>
+    </div>
     <div style="text-align:center;margin-top:16px;font-size:11px;color:var(--text3);">DispatchPro · by AppCentrik · <span id="footerVer"></span></div>
   </div>
 </div>
@@ -356,7 +370,7 @@ transition:transform 0.15s;}
 
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
-import { getAuth, signInWithEmailAndPassword, signOut, createUserWithEmailAndPassword, onAuthStateChanged }
+import { getAuth, signInWithEmailAndPassword, signOut, createUserWithEmailAndPassword, onAuthStateChanged, sendPasswordResetEmail }
   from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
   terminate, clearIndexedDbPersistence, doc, getDoc, setDoc, addDoc, updateDoc, deleteDoc,
@@ -372,6 +386,15 @@ const app = initializeApp({
   messagingSenderId: "482641616008",
   appId: "1:482641616008:web:1c15152612ed58928a933d"
 });
+// Firebase App Check — OFF until the reCAPTCHA v3 site key is pasted here (see README,
+// "App Check"). With a key, only this web app (not copied scripts) can call Firebase.
+const APP_CHECK_SITE_KEY = '';
+if (APP_CHECK_SITE_KEY) {
+  try {
+    const { initializeAppCheck, ReCaptchaV3Provider } = await import('https://www.gstatic.com/firebasejs/10.12.0/firebase-app-check.js');
+    initializeAppCheck(app, { provider: new ReCaptchaV3Provider(APP_CHECK_SITE_KEY), isTokenAutoRefreshEnabled: true });
+  } catch(e) { console.log('App Check init failed:', e.message); }
+}
 const auth = getAuth(app);
 // On-device Firestore cache (IndexedDB): live listeners that reconnect within
 // 30 min are billed only for changed docs, and the app keeps working offline.
@@ -396,9 +419,37 @@ const app2 = initializeApp({
 const auth2 = getAuth(app2);
 
 // ─── VERSION ─────────────────────────────────────────────────────────────────
-const APP_VERSION = 'v1.3.33';
-const APP_BUILD   = '5 Dec 2026';
+const APP_VERSION = 'v1.3.35';
+const APP_BUILD   = '6 Dec 2026';
 const CHANGELOG = [
+  {
+    version: 'v1.3.35',
+    date: '6 Dec 2026',
+    tag: 'Security',
+    changes: [
+      'The server now refuses junk or oversized data (very long names, phone numbers, notes, vehicle numbers, unknown statuses), even from scripts that skip the app',
+      'Text boxes have matching length limits, so staff never hit a confusing save error',
+      'Laminate names and site labels on Godown and Floor cards are now always shown as plain text (closes a gap the v1.3.29 fix missed)',
+      'Content Security Policy added: the browser only loads code from DispatchPro and Google/Firebase',
+      'The app refuses to show inside another website\'s frame (stops click-tricking pages)',
+      'Charts library now ships with the app instead of loading from an outside site',
+      'New staff passwords must be at least 8 characters',
+    ]
+  },
+  {
+    version: 'v1.3.34',
+    date: '6 Dec 2026',
+    tag: 'Reliability',
+    changes: [
+      'Accept, Start Packing, Mark Ready and Dispatch now show a clear message if the save fails, and ignore accidental double taps',
+      'If two Godown Staff act on the same order, the second sees "already Accepted — by <name>" instead of nothing',
+      '"Forgot password?" on the login screen sends a password reset email',
+      'Order edits are recorded in the timeline with what changed (e.g. "AHG 142 10→12, added X ×5")',
+      'Super Admin: new Errors tab lists crashes and failed saves reported by staff phones',
+      'Super Admin: deleting a business now says clearly that its order data is kept (it always was)',
+      'All app icon sizes added for home-screen installs',
+    ]
+  },
   {
     version: 'v1.3.33',
     date: '6 Dec 2026',
@@ -1391,6 +1442,28 @@ async function doLogin() {
   }
 }
 
+// Password reset email. Same message whether or not the account exists, so the
+// screen can't be used to find out which emails have accounts.
+window.doForgotPassword = async () => {
+  const email = document.getElementById('loginEmail').value.trim();
+  const info = document.getElementById('loginInfo');
+  info.style.display = 'none';
+  if (!email) { showErr('loginErr', 'Enter your email above, then tap "Forgot password?"'); return; }
+  hideErr('loginErr');
+  const btn = document.getElementById('forgotBtn');
+  btn.disabled = true;
+  try {
+    await sendPasswordResetEmail(auth, email);
+  } catch(e) {
+    if (e.code === 'auth/invalid-email') { showErr('loginErr', '⚠ Enter a valid email address'); btn.disabled = false; return; }
+    if (e.code === 'auth/too-many-requests') { showErr('loginErr', '⚠ Too many attempts. Try again later.'); btn.disabled = false; return; }
+    // user-not-found etc. — fall through to the same message
+  }
+  btn.disabled = false;
+  info.textContent = `✓ If ${email} has a DispatchPro account, a password reset link has been sent. Check your inbox and spam folder.`;
+  info.style.display = 'block';
+};
+
 async function doLogout() {
   if (unsubOrders) unsubOrders();
   if (unsubDone) { unsubDone(); unsubDone = null; }
@@ -1450,6 +1523,7 @@ function setupApp() {
     tabs = [
       { icon:'🏢', label:'Tenants', view: renderSuperTenants },
       { icon:'➕', label:'New Tenant', action: openNewTenant },
+      { icon:'🐞', label:'Errors', view: renderErrorLogs },
       { icon:'📋', label:"What's New", view: renderWhatsNew }
     ];
     loadTenants();
@@ -1558,6 +1632,94 @@ function refreshCurrentTab() {
   }
   // Notes badge — unread count
   updateNotesBadge();
+}
+
+// ─── ERROR REPORTING ──────────────────────────────────────────────────────────
+// Crashes and failed saves are written to errorLogs (Super Admin → Errors), so
+// AppCentrik hears about problems before the client calls. Capped per phone per day.
+const ERROR_LOG_DAILY_CAP = 20;
+let loggingError = false;
+function logError(kind, err, extra = {}) {
+  try {
+    if (loggingError || !currentUser || !currentProfile) return;
+    const key = `errLogCount_${getTodayStr()}`;
+    const n = Number(localStorage.getItem(key) || 0);
+    if (n >= ERROR_LOG_DAILY_CAP) return;
+    localStorage.setItem(key, String(n + 1));
+    Object.keys(localStorage).filter(k => k.startsWith('errLogCount_') && k !== key).forEach(k => localStorage.removeItem(k));
+    loggingError = true;
+    addDoc(collection(db, 'errorLogs'), {
+      uid: currentUser.uid, name: String(currentProfile.name || '').slice(0, 80),
+      role: currentProfile.role || '', tenantId: currentTenantId || '',
+      kind: String(kind).slice(0, 40),
+      message: String(err?.message || err || '').slice(0, 500),
+      code: String(err?.code || '').slice(0, 60),
+      stack: String(err?.stack || '').slice(0, 1500),
+      extra: JSON.stringify(extra).slice(0, 500),
+      version: APP_VERSION, ua: navigator.userAgent.slice(0, 200),
+      at: serverTimestamp()
+    }).catch(() => {});
+  } catch(e) { /* never let error reporting break the app */ }
+  finally { loggingError = false; }
+}
+window.addEventListener('error', e => logError('crash', e.error || e.message, { src: e.filename, line: e.lineno }));
+window.addEventListener('unhandledrejection', e => logError('unhandled', e.reason));
+
+// ─── ORDER STATUS WRITES ──────────────────────────────────────────────────────
+// One place for every status change: blocks double taps, and explains failures
+// (e.g. another manager already accepted the order) instead of failing silently.
+const orderBusy = new Set();
+async function writeOrder(id, fromStatus, data, okMsg) {
+  if (orderBusy.has(id)) return false;
+  orderBusy.add(id);
+  try {
+    await updateDoc(doc(db, 'tenants', currentTenantId, 'orders', id), data);
+    if (okMsg) showToast(okMsg);
+    return true;
+  } catch(e) {
+    orderWriteFailed(e, id, fromStatus);
+    return false;
+  } finally {
+    orderBusy.delete(id);
+  }
+}
+function orderWriteFailed(e, id, fromStatus) {
+  const o = allOrdersCache.find(x => x.id === id);
+  const label = o?.orderId || 'This order';
+  if (e?.code === 'permission-denied') {
+    if (o && fromStatus && o.status !== fromStatus) {
+      const by = (o.timeline || []).slice(-1)[0]?.by;
+      showToast(`⚠ ${label} is already ${getStatusLabel(o.status)}${by ? ' — by ' + by : ''}`);
+    } else {
+      showToast(`⚠ ${label} was changed by someone else, or you're not allowed to do this`);
+      logError('order-denied', e, { orderId: label, fromStatus, to: o?.status });
+    }
+  } else {
+    showToast(`⚠ ${label} not saved — check your connection and try again`);
+    logError('order-write', e, { orderId: label, fromStatus });
+  }
+}
+
+// Plain-language summary of what an edit changed, for the order timeline
+function describeItemChanges(before, after) {
+  const totals = list => {
+    const m = new Map();
+    (list || []).filter(i => i.type !== 'separator').forEach(i => {
+      const k = String(i.laminate || '').trim().toUpperCase();
+      m.set(k, (m.get(k) || 0) + (Number(i.qty) || 0));
+    });
+    return m;
+  };
+  const a = totals(before), b = totals(after), parts = [];
+  for (const [k, q] of b) {
+    if (!a.has(k)) parts.push(`added ${k} ×${q}`);
+    else if (a.get(k) !== q) parts.push(`${k} ${a.get(k)}→${q}`);
+  }
+  for (const [k, q] of a) if (!b.has(k)) parts.push(`removed ${k} ×${q}`);
+  const seps = list => (list || []).filter(i => i.type === 'separator').map(i => i.label).join('|');
+  if (seps(before) !== seps(after)) parts.push('site breaks changed');
+  const text = parts.length ? parts.join(', ') : 'no item changes';
+  return text.length > 300 ? text.slice(0, 297) + '…' : text;
 }
 
 // ─── FIRESTORE SUBSCRIPTIONS ──────────────────────────────────────────────────
@@ -1949,7 +2111,7 @@ window.openEditUser = (uid, currentName) => {
     <div id="editUserErr" class="err-msg"></div>
     <div class="form-group">
       <label class="form-label">Full name</label>
-      <input class="form-input" id="edit-user-name" value="${esc(currentName)}" placeholder="Enter name"/>
+      <input class="form-input" id="edit-user-name" maxlength="80" value="${esc(currentName)}" placeholder="Enter name"/>
     </div>
     <div class="action-row">
       <button class="btn-outline" onclick="closeForm()">Cancel</button>
@@ -2094,7 +2256,7 @@ window.openNewNote = () => {
     </div>
     <div class="form-group">
       <label class="form-label">Note</label>
-      <textarea class="form-input" id="note-text" rows="4" placeholder="e.g. AHG 142 — only 3 sheets left..." style="resize:vertical;min-height:100px;font-size:16px;"></textarea>
+      <textarea class="form-input" id="note-text" maxlength="2000" rows="4" placeholder="e.g. AHG 142 — only 3 sheets left..." style="resize:vertical;min-height:100px;font-size:16px;"></textarea>
     </div>
     <div class="action-row">
       <button class="btn-outline" onclick="closeForm()">Cancel</button>
@@ -2163,7 +2325,7 @@ window.openEditNote = (id) => {
     </div>
     <div class="form-group">
       <label class="form-label">Note</label>
-      <textarea class="form-input" id="note-text" rows="4" style="resize:vertical;min-height:100px;font-size:16px;">${esc(n.text||'')}</textarea>
+      <textarea class="form-input" id="note-text" maxlength="2000" rows="4" style="resize:vertical;min-height:100px;font-size:16px;">${esc(n.text||'')}</textarea>
     </div>
     <div class="action-row">
       <button class="btn-outline" onclick="closeForm()">Cancel</button>
@@ -2317,8 +2479,8 @@ function renderManagerNew() {
           </div>
           <div style="border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;margin:6px 0 8px;">
             ${(()=>{let idx=0;return (o.items||[]).map(i=>{
-              if(i.type==='separator') return '<div style="display:flex;align-items:center;gap:6px;padding:4px 12px;border-top:1px solid var(--border);background:var(--bg3);"><div style="flex:1;height:1px;background:var(--border2);"></div><span style="font-size:10px;font-weight:600;color:var(--text2);padding:1px 7px;background:var(--bg2);border:1px solid var(--border2);border-radius:20px;">'+i.label+'</span><div style="flex:1;height:1px;background:var(--border2);"></div></div>';
-              const row='<div style="display:flex;align-items:center;padding:8px 12px;background:'+(idx%2===0?'var(--bg2)':'var(--bg3)')+(idx>0?';border-top:1px solid var(--border)':'')+'"><span style="font-size:15px;font-weight:500;color:var(--text);">'+i.laminate+' × '+i.qty+' sheets</span></div>';
+              if(i.type==='separator') return '<div style="display:flex;align-items:center;gap:6px;padding:4px 12px;border-top:1px solid var(--border);background:var(--bg3);"><div style="flex:1;height:1px;background:var(--border2);"></div><span style="font-size:10px;font-weight:600;color:var(--text2);padding:1px 7px;background:var(--bg2);border:1px solid var(--border2);border-radius:20px;">'+esc(i.label)+'</span><div style="flex:1;height:1px;background:var(--border2);"></div></div>';
+              const row='<div style="display:flex;align-items:center;padding:8px 12px;background:'+(idx%2===0?'var(--bg2)':'var(--bg3)')+(idx>0?';border-top:1px solid var(--border)':'')+'"><span style="font-size:15px;font-weight:500;color:var(--text);">'+esc(i.laminate)+' × '+esc(i.qty)+' sheets</span></div>';
               idx++;return row;}).join('');})()}
           </div>
           ${o.notes?.length?`<div style="margin-top:8px;padding:8px 10px;background:var(--amber-bg);border-radius:8px;font-size:12px;color:var(--amber);font-weight:500;">📝 ${esc(o.notes.join(' · '))}</div>`:''}
@@ -2355,8 +2517,8 @@ function renderManagerDispatch() {
           </div>
           <div style="border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;margin:6px 0 8px;">
             ${(()=>{let idx=0;return (o.items||[]).map(i=>{
-              if(i.type==='separator') return '<div style="display:flex;align-items:center;gap:6px;padding:4px 12px;border-top:1px solid var(--border);background:var(--bg3);"><div style="flex:1;height:1px;background:var(--border2);"></div><span style="font-size:10px;font-weight:600;color:var(--text2);padding:1px 7px;background:var(--bg2);border:1px solid var(--border2);border-radius:20px;">'+i.label+'</span><div style="flex:1;height:1px;background:var(--border2);"></div></div>';
-              const row='<div style="display:flex;align-items:center;padding:8px 12px;background:'+(idx%2===0?'var(--bg2)':'var(--bg3)')+(idx>0?';border-top:1px solid var(--border)':'')+'"><span style="font-size:15px;font-weight:500;color:var(--text);">'+i.laminate+' × '+i.qty+' sheets</span></div>';
+              if(i.type==='separator') return '<div style="display:flex;align-items:center;gap:6px;padding:4px 12px;border-top:1px solid var(--border);background:var(--bg3);"><div style="flex:1;height:1px;background:var(--border2);"></div><span style="font-size:10px;font-weight:600;color:var(--text2);padding:1px 7px;background:var(--bg2);border:1px solid var(--border2);border-radius:20px;">'+esc(i.label)+'</span><div style="flex:1;height:1px;background:var(--border2);"></div></div>';
+              const row='<div style="display:flex;align-items:center;padding:8px 12px;background:'+(idx%2===0?'var(--bg2)':'var(--bg3)')+(idx>0?';border-top:1px solid var(--border)':'')+'"><span style="font-size:15px;font-weight:500;color:var(--text);">'+esc(i.laminate)+' × '+esc(i.qty)+' sheets</span></div>';
               idx++;return row;}).join('');})()}
           </div>
           <div style="margin:8px 0;padding:8px 10px;background:var(--green-bg);border-radius:8px;font-size:13px;color:var(--green);font-weight:500;">
@@ -2366,7 +2528,7 @@ function renderManagerDispatch() {
           ${getAgeHtml(o)}
           <div style="margin-top:10px;">
             <label class="form-label">Vehicle Number</label>
-            <input class="form-input" id="veh-${o.id}" placeholder="e.g. MH-04-AB-1234" value="${esc(o.vehicleNo||'')}" style="margin-bottom:8px;"/>
+            <input class="form-input" id="veh-${o.id}" maxlength="30" placeholder="e.g. MH-04-AB-1234" value="${esc(o.vehicleNo||'')}" style="margin-bottom:8px;"/>
             <button class="btn-green" style="width:100%;padding:12px;" onclick="dispatchOrder('${o.id}')">🚚 Dispatch Now</button>
           </div>
         </div>`).join('')
@@ -2451,8 +2613,8 @@ function renderFloorPacked() {
           <div style="border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;margin-bottom:10px;">
             ${(o.items||[]).filter(i=>i.type!=='separator').length===0?'':
               (()=>{let idx=0;return (o.items||[]).map(i=>{
-                if(i.type==='separator') return '<div style="display:flex;align-items:center;gap:6px;padding:4px 14px;background:var(--bg3);border-top:1px solid var(--border);"><div style="flex:1;height:1px;background:var(--border2);"></div><span style="font-size:10px;font-weight:600;color:var(--text2);padding:2px 8px;background:var(--bg2);border:1px solid var(--border2);border-radius:20px;">'+i.label+'</span><div style="flex:1;height:1px;background:var(--border2);"></div></div>';
-                const row='<div style="display:flex;align-items:center;padding:10px 14px;background:'+(idx%2===0?'var(--bg2)':'var(--bg3)')+(idx>0?';border-top:1px solid var(--border)':'')+'"><span style="font-size:16px;font-weight:500;color:var(--text);">'+i.laminate+' × '+i.qty+' sheets</span></div>';
+                if(i.type==='separator') return '<div style="display:flex;align-items:center;gap:6px;padding:4px 14px;background:var(--bg3);border-top:1px solid var(--border);"><div style="flex:1;height:1px;background:var(--border2);"></div><span style="font-size:10px;font-weight:600;color:var(--text2);padding:2px 8px;background:var(--bg2);border:1px solid var(--border2);border-radius:20px;">'+esc(i.label)+'</span><div style="flex:1;height:1px;background:var(--border2);"></div></div>';
+                const row='<div style="display:flex;align-items:center;padding:10px 14px;background:'+(idx%2===0?'var(--bg2)':'var(--bg3)')+(idx>0?';border-top:1px solid var(--border)':'')+'"><span style="font-size:16px;font-weight:500;color:var(--text);">'+esc(i.laminate)+' × '+esc(i.qty)+' sheets</span></div>';
                 idx++;return row;}).join('');})()}
             <div style="padding:8px 14px;background:var(--bg3);border-top:1px solid var(--border);"><span style="font-size:14px;font-weight:600;color:var(--text);">Total: ${totalSheets} sheets</span></div>
           </div>
@@ -2952,6 +3114,43 @@ function renderSuperTenants() {
     </div>`;
 }
 
+// ─── SUPER ADMIN: ERROR LOGS ──────────────────────────────────────────────────
+let errorLogsCache = null; // fetched when the Errors tab opens (latest 50)
+async function loadErrorLogs() {
+  try {
+    const snap = await getDocs(query(collection(db, 'errorLogs'), orderBy('at', 'desc'), limit(50)));
+    errorLogsCache = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+  } catch(e) {
+    errorLogsCache = [];
+    showToast('Could not load error logs');
+  }
+  refreshCurrentTab();
+}
+window.refreshErrorLogs = () => { errorLogsCache = null; refreshCurrentTab(); };
+function renderErrorLogs() {
+  if (errorLogsCache === null) { errorLogsCache = undefined; loadErrorLogs(); }
+  const list = errorLogsCache || [];
+  const tenantName = id => tenantsCache.find(t => t.id === id)?.name || id || '—';
+  return `
+    <div class="page-header">
+      <div><div class="page-title">Errors</div><div class="page-sub">Latest ${list.length} problems reported by phones</div></div>
+      <button class="btn-outline" style="padding:8px 12px;font-size:12px;" onclick="refreshErrorLogs()">↻ Refresh</button>
+    </div>
+    <div class="section-pad">
+      ${errorLogsCache === undefined ? `<div class="empty-state"><div class="empty-text">Loading…</div></div>`
+        : list.length ? list.map(l => `
+        <div class="detail-section" style="margin-bottom:10px;">
+          <div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--text2);">
+            <span><strong style="color:var(--text);">${esc(tenantName(l.tenantId))}</strong> · ${esc(l.name)} (${esc(l.role)})</span>
+            <span>${l.at ? formatTimestamp(l.at) : ''}</span>
+          </div>
+          <div style="font-size:13px;color:var(--red);margin-top:6px;word-break:break-word;">${esc(l.kind)}${l.code ? ' · ' + esc(l.code) : ''} — ${esc(l.message)}</div>
+          <div style="font-size:11px;color:var(--text3);margin-top:4px;word-break:break-word;">${esc(l.version)} · ${esc(l.extra)} · ${esc(l.ua)}</div>
+        </div>`).join('')
+        : `<div class="empty-state"><div class="empty-icon">✅</div><div class="empty-text">No errors reported</div></div>`}
+    </div>`;
+}
+
 // ─── ORDER DETAIL MODAL ───────────────────────────────────────────────────────
 window.openDetail = (id) => {
   const o = allOrdersCache.find(x=>x.id===id);
@@ -3059,7 +3258,7 @@ window.openCancelOrder = (id) => {
     </div>
     <div class="form-group">
       <label class="form-label">Additional notes (optional)</label>
-      <input class="form-input" id="cancel-notes" placeholder="Any details..."/>
+      <input class="form-input" id="cancel-notes" maxlength="500" placeholder="Any details..."/>
     </div>
     <div class="action-row">
       <button class="btn-outline" onclick="closeForm()">Go Back</button>
@@ -3096,6 +3295,7 @@ window.confirmCancelOrder = async (id) => {
     }, 400);
   } catch(e) {
     showErr('cancelErr','Failed to cancel. Try again.');
+    logError('cancel-order', e, { orderId: o?.orderId });
     btn.disabled = false; btn.textContent = 'Confirm Cancellation';
   }
 };
@@ -3163,13 +3363,14 @@ window.saveEditOrder = async (id) => {
     await updateDoc(doc(db,'tenants',currentTenantId,'orders',id), {
       items: cleanItems,
       timeline: [...(o?.timeline||[]),
-        { action: 'Order edited while on hold', by: currentProfile.name, time: new Date() }]
+        { action: `Order edited — ${describeItemChanges(o?.items, cleanItems)}`, by: currentProfile.name, time: new Date() }]
     });
     for (const item of cleanItems) { if (item.type !== 'separator' && item.laminate) await saveLaminateIfNew(item.laminate); }
     showToast('✅ Order updated');
     closeForm();
   } catch(e) {
     showErr('editOrderErr', 'Failed to save changes. Try again.');
+    logError('edit-order', e, { orderId: o?.orderId });
     btn.disabled = false; btn.textContent = 'Save Changes';
   }
 };
@@ -3188,7 +3389,7 @@ window.releaseHold = async (id) => {
     });
     showToast('✅ Order released to Godown Staff');
     closeDetail();
-  } catch(e) { showToast('Failed to release hold'); }
+  } catch(e) { showToast('⚠ Failed to release hold — try again'); logError('release-hold', e, { orderId: o?.orderId }); }
 };
 
 window.openProjectDispatch = (id) => {
@@ -3204,7 +3405,7 @@ window.openProjectDispatch = (id) => {
     <div id="projDispatchErr" class="err-msg"></div>
     <div class="form-group">
       <label class="form-label">Confirmation note <span style="font-weight:400;color:var(--text3);">(optional)</span></label>
-      <input class="form-input" id="projDispatchNote" placeholder="e.g. Delivered to site, confirmed by..."/>
+      <input class="form-input" id="projDispatchNote" maxlength="300" placeholder="e.g. Delivered to site, confirmed by..."/>
     </div>
     <div class="action-row">
       <button class="btn-outline" onclick="closeForm()">Cancel</button>
@@ -3230,31 +3431,26 @@ window.doProjectDispatch = async (id) => {
     closeForm();
   } catch(e) {
     showErr('projDispatchErr','Failed. Try again.');
+    logError('project-dispatch', e, { orderId: o?.orderId });
     btn.disabled = false; btn.textContent = '✅ Mark Dispatched';
   }
 };
 
-window.acceptOrder = async (id) => {
-  const ref = doc(db, 'tenants', currentTenantId, 'orders', id);
-  await updateDoc(ref, {
+window.acceptOrder = (id) => writeOrder(id, 'new', {
     status: 'accepted',
     acceptedAt: serverTimestamp(),
     timeline: [...(allOrdersCache.find(o=>o.id===id)?.timeline||[]),
       { action: 'Accepted by manager', by: currentProfile.name, time: new Date() }]
-  });
-  showToast('✓ Order accepted');
-};
+  }, '✓ Order accepted');
 
-window.startPrep = async (id) => {
+window.startPrep = (id) => {
   const o = allOrdersCache.find(x=>x.id===id);
-  const ref = doc(db, 'tenants', currentTenantId, 'orders', id);
-  await updateDoc(ref, {
+  return writeOrder(id, 'accepted', {
     status: 'prep',
     prepAt: serverTimestamp(),
     timeline: [...(o?.timeline||[]),
       { action: 'Packing started', by: currentProfile.name, time: new Date() }]
-  });
-  showToast('▶ Packing started');
+  }, '▶ Packing started');
 };
 
 window.changeRolls = (id, delta) => {
@@ -3291,30 +3487,26 @@ window.markReady = async (id) => {
   const rolls = parseInt(rollsEl?.value);
   if (!rolls || rolls < 1) { showToast('Enter number of rolls packed'); return; }
   const o = allOrdersCache.find(x=>x.id===id);
-  const ref = doc(db, 'tenants', currentTenantId, 'orders', id);
-  await updateDoc(ref, {
+  return writeOrder(id, 'prep', {
     status: 'ready',
     rollsPacked: rolls,
     readyAt: serverTimestamp(),
     timeline: [...(o?.timeline||[]),
       { action: `Ready for dispatch — ${rolls} roll${rolls!==1?'s':''} packed`, by: currentProfile.name, time: new Date() }]
-  });
-  showToast(`✓ Marked ready — ${rolls} rolls`);
+  }, `✓ Marked ready — ${rolls} rolls`);
 };
 
 window.dispatchOrder = async (id) => {
   const veh = document.getElementById('veh-' + id)?.value.trim();
   if (!veh) { showToast('Enter vehicle number'); return; }
   const o = allOrdersCache.find(x=>x.id===id);
-  const ref = doc(db, 'tenants', currentTenantId, 'orders', id);
-  await updateDoc(ref, {
+  return writeOrder(id, 'ready', {
     status: 'dispatched',
     vehicleNo: veh,
     dispatchedAt: serverTimestamp(),
     timeline: [...(o?.timeline||[]),
       { action: `Dispatched in ${veh}`, by: currentProfile.name, time: new Date() }]
-  });
-  showToast(`🚚 Dispatched! Vehicle: ${veh}`);
+  }, `🚚 Dispatched! Vehicle: ${veh}`);
 };
 
 // ─── NEW ORDER ────────────────────────────────────────────────────────────────
@@ -3396,11 +3588,11 @@ function buildNewOrderForm() {
       </div>
       <div class="form-group">
         <label class="form-label">Customer name</label>
-        <input class="form-input" id="nof-cname" placeholder="Business name"/>
+        <input class="form-input" id="nof-cname" maxlength="120" placeholder="Business name"/>
       </div>
       <div class="form-group">
         <label class="form-label">Phone</label>
-        <input class="form-input" id="nof-cphone" placeholder="10-digit mobile" type="tel"
+        <input class="form-input" id="nof-cphone" maxlength="15" placeholder="10-digit mobile" type="tel"
           oninput="this.value=parsePhone(this.value)"/>
       </div>
     </div>
@@ -3476,7 +3668,7 @@ function buildNewOrderForm() {
     </div>
     <div class="form-group">
       <label class="form-label">Notes (optional)</label>
-      <input class="form-input" id="nof-notes" placeholder="Any special instructions..."/>
+      <input class="form-input" id="nof-notes" maxlength="500" placeholder="Any special instructions..."/>
     </div>
     <div class="action-row">
       <button class="btn-outline" onclick="closeForm()">Cancel</button>
@@ -3771,6 +3963,7 @@ window.submitNewOrder = async () => {
     filterDate = getTodayStr();
   } catch(e) {
     showErr('orderErr','Failed to create order. Try again.');
+    logError('create-order', e);
     btn.disabled = false; btn.textContent = 'Create Order →';
   }
 };
@@ -3782,15 +3975,15 @@ window.openNewUser = () => {
     <div id="userErr" class="err-msg"></div>
     <div class="form-group">
       <label class="form-label">Full name</label>
-      <input class="form-input" id="nu-name" placeholder="e.g. Ramesh Kumar"/>
+      <input class="form-input" id="nu-name" maxlength="80" placeholder="e.g. Ramesh Kumar"/>
     </div>
     <div class="form-group">
       <label class="form-label">Email</label>
-      <input class="form-input" id="nu-email" type="email" placeholder="ramesh@company.com"/>
+      <input class="form-input" id="nu-email" maxlength="120" type="email" placeholder="ramesh@company.com"/>
     </div>
     <div class="form-group">
       <label class="form-label">Password</label>
-      <input class="form-input" id="nu-pass" type="password" placeholder="Min 6 characters"/>
+      <input class="form-input" id="nu-pass" type="password" placeholder="Min 8 characters"/>
     </div>
     <div class="form-group">
       <label class="form-label">Role</label>
@@ -3814,7 +4007,7 @@ window.saveNewUser = async () => {
   const pass = document.getElementById('nu-pass').value;
   const role = document.getElementById('nu-role').value;
   if (!name||!email||!pass) { showErr('userErr','Fill in all fields'); return; }
-  if (pass.length < 6) { showErr('userErr','Password must be at least 6 characters'); return; }
+  if (pass.length < 8) { showErr('userErr','Password must be at least 8 characters'); return; }
   const btn = document.getElementById('saveUserBtn');
   btn.disabled = true; btn.textContent = 'Creating...';
   try {
@@ -3842,11 +4035,11 @@ window.openNewCustomer = () => {
     <div id="custErr" class="err-msg"></div>
     <div class="form-group">
       <label class="form-label">Business / customer name</label>
-      <input class="form-input" id="nc-name" placeholder="Sharma Interiors"/>
+      <input class="form-input" id="nc-name" maxlength="120" placeholder="Sharma Interiors"/>
     </div>
     <div class="form-group">
       <label class="form-label">Phone number</label>
-      <input class="form-input" id="nc-phone" placeholder="10-digit mobile" type="tel"/>
+      <input class="form-input" id="nc-phone" maxlength="15" placeholder="10-digit mobile" type="tel"/>
     </div>
     <div class="action-row">
       <button class="btn-outline" onclick="closeForm()">Cancel</button>
@@ -3945,7 +4138,7 @@ window.openEditCustomer = (id, currentName) => {
     <div id="editCustErr" class="err-msg"></div>
     <div class="form-group">
       <label class="form-label">Customer name</label>
-      <input class="form-input" id="edit-cust-name" value="${esc(currentName)}" placeholder="Business name"/>
+      <input class="form-input" id="edit-cust-name" maxlength="120" value="${esc(currentName)}" placeholder="Business name"/>
     </div>
     <div class="action-row">
       <button class="btn-outline" onclick="closeForm()">Cancel</button>
@@ -3990,15 +4183,15 @@ window.openNewTenant = () => {
     </div>
     <div class="form-group">
       <label class="form-label">Admin name</label>
-      <input class="form-input" id="nt-aname" placeholder="Owner / admin name"/>
+      <input class="form-input" id="nt-aname" maxlength="80" placeholder="Owner / admin name"/>
     </div>
     <div class="form-group">
       <label class="form-label">Admin email</label>
-      <input class="form-input" id="nt-aemail" type="email" placeholder="admin@business.com"/>
+      <input class="form-input" id="nt-aemail" maxlength="120" type="email" placeholder="admin@business.com"/>
     </div>
     <div class="form-group">
       <label class="form-label">Admin password</label>
-      <input class="form-input" id="nt-apass" type="password" placeholder="Min 6 characters"/>
+      <input class="form-input" id="nt-apass" type="password" placeholder="Min 8 characters"/>
     </div>
     <div class="action-row">
       <button class="btn-outline" onclick="closeForm()">Cancel</button>
@@ -4014,7 +4207,7 @@ window.saveNewTenant = async () => {
   const aemail = document.getElementById('nt-aemail').value.trim();
   const apass = document.getElementById('nt-apass').value;
   if (!name||!aname||!aemail||!apass) { showErr('tenantErr','Fill in all required fields'); return; }
-  if (apass.length < 6) { showErr('tenantErr','Password min 6 characters'); return; }
+  if (apass.length < 8) { showErr('tenantErr','Password must be at least 8 characters'); return; }
   const btn = document.getElementById('saveTenantBtn');
   btn.disabled = true; btn.textContent = 'Creating...';
   try {
@@ -4040,9 +4233,9 @@ window.openAddTenantUser = (tenantId, tenantName) => {
   document.getElementById('formContent').innerHTML = `
     <div class="modal-title">Add User to ${esc(tenantName)}</div>
     <div id="tuErr" class="err-msg"></div>
-    <div class="form-group"><label class="form-label">Name</label><input class="form-input" id="tu-name" placeholder="Full name"/></div>
-    <div class="form-group"><label class="form-label">Email</label><input class="form-input" id="tu-email" type="email" placeholder="Email"/></div>
-    <div class="form-group"><label class="form-label">Password</label><input class="form-input" id="tu-pass" type="password" placeholder="Min 6 chars"/></div>
+    <div class="form-group"><label class="form-label">Name</label><input class="form-input" id="tu-name" maxlength="80" placeholder="Full name"/></div>
+    <div class="form-group"><label class="form-label">Email</label><input class="form-input" id="tu-email" maxlength="120" type="email" placeholder="Email"/></div>
+    <div class="form-group"><label class="form-label">Password</label><input class="form-input" id="tu-pass" type="password" placeholder="Min 8 characters"/></div>
     <div class="form-group">
       <label class="form-label">Role</label>
       <select class="form-select" id="tu-role">
@@ -4065,6 +4258,7 @@ window.saveTenantUser = async (tenantId, tenantName) => {
   const pass = document.getElementById('tu-pass').value;
   const role = document.getElementById('tu-role').value;
   if (!name||!email||!pass) { showErr('tuErr','Fill all fields'); return; }
+  if (pass.length < 8) { showErr('tuErr','Password must be at least 8 characters'); return; }
   const btn = document.getElementById('saveTUBtn');
   btn.disabled=true; btn.textContent='Creating...';
   try {
@@ -4141,8 +4335,9 @@ window.confirmDeleteTenant = (tenantId, tenantName) => {
   document.getElementById('detailContent').innerHTML = `
     <div class="modal-title" style="color:var(--red);">Delete Tenant</div>
     <div style="background:var(--red-bg);border:1px solid #fecaca;border-radius:var(--radius);padding:14px;margin-bottom:16px;">
-      <div style="font-size:14px;font-weight:500;color:var(--red);margin-bottom:6px;">⚠ This cannot be undone</div>
-      <div style="font-size:13px;color:var(--red);">Permanently deletes <strong>${esc(tenantName)}</strong> — all orders, customers and user records will be lost forever.</div>
+      <div style="font-size:14px;font-weight:500;color:var(--red);margin-bottom:6px;">⚠ Staff will lose access immediately</div>
+      <div style="font-size:13px;color:var(--red);">Removes <strong>${esc(tenantName)}</strong> from the tenant list and deletes its staff profiles, so nobody from this business can log in.<br><br>
+      Its orders, customers, laminates and notes are <strong>kept</strong> in the database, so they can be recovered by AppCentrik if this was a mistake. To pause a business instead, use <strong>Deactivate</strong>.</div>
     </div>
     <div class="form-group">
       <label class="form-label" style="color:var(--text);">Type <strong style="font-family:'DM Mono',monospace;color:var(--red);">${esc(tenantName)}</strong> to confirm</label>
@@ -4190,7 +4385,7 @@ window.deleteTenant = async (tenantId, tenantName) => {
     batch.delete(doc(db, 'tenants', tenantId));
     await batch.commit();
     closeDetail();
-    showToast(`✓ Tenant "${tenantName}" deleted`);
+    showToast(`✓ Tenant "${tenantName}" removed — order data kept`);
     // Remove from local cache instead of refetching
     tenantsCache = tenantsCache.filter(t => t.id !== tenantId);
     renderTab(0);

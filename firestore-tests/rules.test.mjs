@@ -182,6 +182,34 @@ test('admin can cancel; nobody can delete orders', async () => {
   await assertFails(deleteDoc(doc(as('adminA'), 'tenants/acme/orders/o_ready')));
 });
 
+// ── Server-side validation ────────────────────────────────────────────────────
+test('validation: junk or oversized orders, customers and notes are refused', async () => {
+  const db = as('officeA');
+  await assertFails(addDoc(collection(db, 'tenants/acme/orders'), { ...newOrder('new'), customer: { name: 'x'.repeat(121), phone: '1' } }));
+  await assertFails(addDoc(collection(db, 'tenants/acme/orders'), { ...newOrder('new'), items: Array(201).fill({ laminate: 'A', qty: 1 }) }));
+  await assertFails(addDoc(collection(db, 'tenants/acme/orders'), { ...newOrder('new'), vehicleNo: 'x'.repeat(31) }));
+  await assertFails(addDoc(collection(db, 'tenants/acme/orders'), { ...newOrder('new'), customer: 'not a map' }));
+  await assertFails(updateDoc(doc(as('adminA'), 'tenants/acme/orders/o_ready'), { status: 'teleported' }));
+  await assertFails(updateDoc(doc(as('floorA'), 'tenants/acme/orders/o_prep'), { status: 'ready', rollsPacked: -5, readyAt: serverTimestamp(), timeline: [] }));
+  await assertFails(addDoc(collection(db, 'tenants/acme/customers'), { name: 'C', phone: 'x'.repeat(21) }));
+  await assertFails(addDoc(collection(db, 'tenants/acme/notes'), { text: 'x'.repeat(2001), priority: 'normal', createdByUid: 'officeA' }));
+  await assertFails(addDoc(collection(db, 'tenants/acme/notes'), { text: 't', priority: 'nuclear', createdByUid: 'officeA' }));
+  await assertSucceeds(addDoc(collection(db, 'tenants/acme/orders'), { ...newOrder('new'), items: [{ laminate: 'A', qty: 1 }], notes: ['n'], vehicleNo: '', source: 'Call', createdBy: 'Om', orderType: 'regular' }));
+});
+
+// ── Error logs ────────────────────────────────────────────────────────────────
+const errLog = (uid, extra = {}) => ({ uid, name: 'n', role: 'floor', tenantId: 'acme', kind: 'crash', message: 'boom',
+  code: '', stack: '', extra: '{}', version: 'v1', ua: 'ua', at: serverTimestamp(), ...extra });
+test('errorLogs: staff file reports about themselves; only superadmin reads', async () => {
+  await assertSucceeds(addDoc(collection(as('floorA'), 'errorLogs'), errLog('floorA')));
+  await assertFails(addDoc(collection(as('floorA'), 'errorLogs'), errLog('adminA')));              // pretending to be someone else
+  await assertFails(addDoc(collection(as('floorA'), 'errorLogs'), errLog('floorA', { evil: 'x' }))); // extra fields
+  await assertFails(addDoc(collection(as('floorA'), 'errorLogs'), errLog('floorA', { message: 'x'.repeat(501) })));
+  await assertFails(addDoc(collection(anon(), 'errorLogs'), errLog('nobody')));
+  await assertFails(getDocs(collection(as('adminA'), 'errorLogs')));
+  await assertSucceeds(getDocs(collection(as('super'), 'errorLogs')));
+});
+
 // ── Customers, laminates, notes ───────────────────────────────────────────────
 test('customers: office adds (godown staff only with switch on), only admin renames, phone locked', async () => {
   await assertSucceeds(addDoc(collection(as('officeA'), 'tenants/acme/customers'), { name: 'New', phone: '9000000000', createdAt: serverTimestamp() }));
