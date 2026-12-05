@@ -1,0 +1,29 @@
+# DispatchPro — notes for Claude
+
+Single-file PWA (`index.html`, Firebase Auth + Firestore), hosted on GitHub Pages
+from `main` at dispatchpro.appcentrik.in. This is a **live, paid client app** —
+every merge to `main` goes straight to production.
+
+## Pull requests — standing instruction from the owner
+- When the owner asks for a PR, **open it and then merge it yourself** via
+  `gh api repos/{owner}/{repo}/pulls/{n}/merge -X PUT -f merge_method=merge`.
+  Do not leave it for the owner to click "Merge".
+- Only merge after the change has been tested (see below). If tests fail or
+  something is uncertain, open the PR, do not merge, and explain why.
+- After merging, confirm `APP_VERSION` on `main` matches the release.
+
+## Releasing an app change
+- Bump `APP_VERSION` / `APP_BUILD` and add a `CHANGELOG` entry at the top of the
+  array in `index.html` (format: `v1.3.NN`).
+- The What's New tab is visible to the Super Admin only; staff see the version
+  next to "DispatchPro" in the top bar and on the login screen.
+- `sw.js` is network-first, so no cache-name bump is needed.
+
+## Firestore rules
+- `firestore.rules` is deployed separately (not by merging). Test first:
+  `cd firestore-tests && npm install && npm test` (needs Java 11+).
+- The owner deploys with
+  `npx firebase-tools deploy --only firestore:rules --project dispatchpro-appcentrik`
+  from a clone of the repo on their Mac.
+- Any app change that writes new fields or collections must be checked against
+  the rules (manager/floor updates are restricted to specific fields).
