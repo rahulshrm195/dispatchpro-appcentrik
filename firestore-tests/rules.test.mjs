@@ -114,7 +114,23 @@ test('office creates orders as new/hold/project only; floor cannot create', asyn
   await assertFails(addDoc(collection(as('officeA'), 'tenants/acme/orders'), newOrder('dispatched')));
   await assertFails(addDoc(collection(as('floorA'), 'tenants/acme/orders'), newOrder('new')));
 });
-test('godown staff (manager) creates regular orders as New only', async () => {
+const setGodownCreate = (t, on) => env.withSecurityRulesDisabled(ctx => updateDoc(doc(ctx.firestore(), 'tenants', t), { godownCreateOrders: on }));
+test('godown staff cannot create orders, customers, laminates or use the counter while the switch is off (default)', async () => {
+  const db = as('mgrA');
+  await assertFails(addDoc(collection(db, 'tenants/acme/orders'), { ...newOrder('new'), orderType: 'regular' }));
+  await assertFails(addDoc(collection(db, 'tenants/acme/customers'), { name: 'N', phone: '9000000009' }));
+  await assertFails(addDoc(collection(db, 'tenants/acme/laminates'), { name: 'L' }));
+  await assertFails(setDoc(doc(db, 'tenants/acme/meta/orderCounter'), { count: 99, fy: '2627' }));
+  await setGodownCreate('acme', false);
+  await assertFails(addDoc(collection(db, 'tenants/acme/orders'), newOrder('new')));
+});
+test('only superadmin can flip the godown switch', async () => {
+  await assertFails(updateDoc(doc(as('adminA'), 'tenants/acme'), { godownCreateOrders: true }));
+  await assertFails(updateDoc(doc(as('mgrA'), 'tenants/acme'), { godownCreateOrders: true }));
+  await assertSucceeds(updateDoc(doc(as('super'), 'tenants/acme'), { godownCreateOrders: false }));
+});
+test('godown staff (manager) creates regular orders as New only — switch on', async () => {
+  await setGodownCreate('acme', true);
   const db = as('mgrA');
   await assertSucceeds(addDoc(collection(db, 'tenants/acme/orders'), newOrder('new')));
   await assertSucceeds(addDoc(collection(db, 'tenants/acme/orders'), { ...newOrder('new'), orderType: 'regular' }));
@@ -132,6 +148,9 @@ test('godown staff (manager) creates regular orders as New only', async () => {
     tx.set(metaRef, { count: n, fy: '2627' });
     tx.set(orderRef, { ...newOrder('new'), orderType: 'regular' });
   }));
+  await assertSucceeds(addDoc(collection(db, 'tenants/acme/customers'), { name: 'New', phone: '9000000001', createdAt: serverTimestamp() }));
+  await assertSucceeds(addDoc(collection(db, 'tenants/acme/laminates'), { name: 'AHG 143', createdAt: serverTimestamp() }));
+  await setGodownCreate('acme', false);
 });
 test('order number transaction works for office (the v1.3.28 create flow)', async () => {
   const db = as('officeA');
@@ -164,18 +183,16 @@ test('admin can cancel; nobody can delete orders', async () => {
 });
 
 // ── Customers, laminates, notes ───────────────────────────────────────────────
-test('customers: office + godown staff add, only admin renames, phone locked', async () => {
+test('customers: office adds (godown staff only with switch on), only admin renames, phone locked', async () => {
   await assertSucceeds(addDoc(collection(as('officeA'), 'tenants/acme/customers'), { name: 'New', phone: '9000000000', createdAt: serverTimestamp() }));
-  await assertSucceeds(addDoc(collection(as('mgrA'), 'tenants/acme/customers'), { name: 'New', phone: '9000000001', createdAt: serverTimestamp() }));
   await assertFails(addDoc(collection(as('floorA'), 'tenants/acme/customers'), { name: 'New', phone: '9000000002' }));
   await assertFails(updateDoc(doc(as('mgrA'), 'tenants/acme/customers/c1'), { name: 'X' }));
   await assertFails(updateDoc(doc(as('officeA'), 'tenants/acme/customers/c1'), { name: 'X' }));
   await assertSucceeds(updateDoc(doc(as('adminA'), 'tenants/acme/customers/c1'), { name: 'Renamed' }));
   await assertFails(updateDoc(doc(as('adminA'), 'tenants/acme/customers/c1'), { phone: '9111111111' }));
 });
-test('laminates: office/admin/godown staff add, floor cannot', async () => {
+test('laminates: office/admin add (godown staff only with switch on), floor cannot', async () => {
   await assertSucceeds(addDoc(collection(as('officeA'), 'tenants/acme/laminates'), { name: 'AHG 142', createdAt: serverTimestamp() }));
-  await assertSucceeds(addDoc(collection(as('mgrA'), 'tenants/acme/laminates'), { name: 'AHG 143', createdAt: serverTimestamp() }));
   await assertFails(addDoc(collection(as('floorA'), 'tenants/acme/laminates'), { name: 'X' }));
 });
 test('notes: create as self, edit own only, admin may delete any, godown read-only', async () => {
