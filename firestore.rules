@@ -153,7 +153,8 @@ service cloud.firestore {
         allow create: if hasRole(t, ['admin', 'office'])
                       || (hasRole(t, ['manager']) && godownCanCreate(t));
         // Only the name can be edited — phone is locked to protect order history.
-        allow update: if hasRole(t, ['admin']) && changedOnly(['name']);
+        // updatedAt lets other devices pick up a rename with a cheap delta sync.
+        allow update: if hasRole(t, ['admin']) && changedOnly(['name', 'updatedAt']);
         allow delete: if false;
       }
 

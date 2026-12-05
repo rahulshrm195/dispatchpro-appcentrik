@@ -358,7 +358,8 @@ transition:transform 0.15s;}
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, signInWithEmailAndPassword, signOut, createUserWithEmailAndPassword, onAuthStateChanged }
   from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
-import { getFirestore, doc, getDoc, setDoc, addDoc, updateDoc, deleteDoc,
+import { getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
+  terminate, clearIndexedDbPersistence, doc, getDoc, setDoc, addDoc, updateDoc, deleteDoc,
   collection, query, where, orderBy, onSnapshot, getDocs, increment, serverTimestamp, writeBatch, runTransaction, limit }
   from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 
@@ -372,7 +373,16 @@ const app = initializeApp({
   appId: "1:482641616008:web:1c15152612ed58928a933d"
 });
 const auth = getAuth(app);
-const db = getFirestore(app);
+// On-device Firestore cache (IndexedDB): live listeners that reconnect within
+// 30 min are billed only for changed docs, and the app keeps working offline.
+// Falls back to the in-memory cache where IndexedDB isn't available.
+let db;
+try {
+  db = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
+} catch(e) {
+  console.log('Persistent cache unavailable, using memory cache:', e.message);
+  db = getFirestore(app);
+}
 
 // Secondary app for creating users without disrupting current session
 const app2 = initializeApp({
@@ -386,9 +396,25 @@ const app2 = initializeApp({
 const auth2 = getAuth(app2);
 
 // ─── VERSION ─────────────────────────────────────────────────────────────────
-const APP_VERSION = 'v1.3.31';
+const APP_VERSION = 'v1.3.32';
 const APP_BUILD   = '5 Dec 2026';
 const CHANGELOG = [
+  {
+    version: 'v1.3.32',
+    date: '5 Dec 2026',
+    tag: 'Performance',
+    changes: [
+      'Customers and laminates are kept on the phone and only new or changed ones are downloaded on each open (was: full list every time the app was reopened)',
+      'Admin loads the last 7 days of closed orders on open (was 60); older dates, Reports ranges and a customer\'s full history load only when opened',
+      'On-device Firestore cache: reopening the app within 30 minutes only downloads what changed, and the app keeps working on weak signal',
+      'Godown Staff only download customers and laminates when order creation is switched on for them',
+      'Team list loads when the Users tab is opened; Notes board keeps the latest 100 notes',
+      'Customers list shows name and phone only — the order count is on the customer\'s detail page (now complete history)',
+      'Fixed: after reopening within 30 minutes, Admin Reports could miss dispatched and cancelled orders (saved dates were not read back correctly)',
+      'Logging out now clears all business data saved on the phone',
+      'Fixed: between midnight and 5:30 AM the Orders tab opened on yesterday\'s date',
+    ]
+  },
   {
     version: 'v1.3.31',
     date: '5 Dec 2026',
@@ -977,7 +1003,7 @@ let currentTenantId = null;
 let currentTab = 0;
 let filterStatus = 'all';
 let searchQ = '';
-let filterDate = new Date().toISOString().split('T')[0]; // Default: today YYYY-MM-DD
+let filterDate = getTodayStr(); // Default: today (local date — toISOString() is UTC, which is yesterday before 05:30 IST)
 let ordersCache = [];       // Active orders only (real-time onSnapshot)
 let historyCache = [];      // Dispatched + cancelled (getDocs, admin + office only)
 let allOrdersCache = [];    // Combined: ordersCache + historyCache (or + doneCache for manager)
@@ -1019,7 +1045,8 @@ function getStatusClass(s) {
 function tsToMillis(ts) {
   if (!ts) return 0;
   if (ts.toMillis) return ts.toMillis();                          // Firestore Timestamp
-  if (ts._seconds) return ts._seconds * 1000 + (ts._nanoseconds||0) / 1e6; // JSON-serialized Timestamp
+  if (ts.seconds != null) return ts.seconds * 1000 + (ts.nanoseconds||0) / 1e6;    // JSON-serialized Timestamp (web SDK)
+  if (ts._seconds != null) return ts._seconds * 1000 + (ts._nanoseconds||0) / 1e6; // JSON-serialized Timestamp (admin SDK)
   return Number(ts);                                              // raw ms number
 }
 function timeAgo(ts) {
@@ -1366,9 +1393,13 @@ async function doLogout() {
   doneCache = []; doneHasMore = false; donePageCount = 1;
   historyLoadedFrom = 0; historyQueue = null;
   ordersCache = []; historyCache = []; allOrdersCache = []; customersCache = []; usersCache = []; tenantsCache = []; laminatesCache = []; notesCache = [];
-  // Clear sessionStorage caches on logout so next login gets fresh data
+  custHistoryLoaded.clear(); usersLoaded = false; orderFormDataLoaded = false;
+  // Clear every on-device cache on logout so the next login (maybe another business) starts clean
   sessionStorage.clear();
+  clearSyncStores();
   await signOut(auth);
+  try { await terminate(db); await clearIndexedDbPersistence(db); } catch(e) {}
+  location.reload(); // fresh Firestore instance for the next login
 }
 
 
@@ -1423,7 +1454,7 @@ function setupApp() {
       { icon:'📈', label:'Reports', view: renderReports },
       { icon:'📝', label:'Notes', view: renderNotes },
     ];
-    subscribeOrders(); subscribeCustomers(); loadUsers(); subscribeLaminates(); loadHistory(); subscribeNotes();
+    subscribeOrders(); subscribeCustomers(); subscribeLaminates(); loadHistory(); subscribeNotes();
   } else if (role === 'office') {
     tabs = [
       { icon:'📋', label:'Orders', view: renderOfficeOrders },
@@ -1440,7 +1471,7 @@ function setupApp() {
       { icon:'✅', label:'Done', view: renderManagerDone },
       { icon:'📝', label:'Notes', view: renderNotes },
     ];
-    subscribeTenantSettings(); subscribeOrders(); subscribeDone(); subscribeCustomers(); subscribeLaminates(); subscribeNotes();
+    subscribeTenantSettings(); subscribeOrders(); subscribeDone(); subscribeNotes();
   } else if (role === 'floor') {
     tabs = [
       { icon:'📥', label:'To Pack', view: renderFloorToPack },
@@ -1494,7 +1525,7 @@ function switchTab(i) {
 }
 
 function renderTab(i) {
-  const tab = window._tabs[i];
+  const tab = window._tabs?.[i]; // tabs may not be built yet when a cached load finishes
   if (tab && tab.view) document.getElementById('mainContent').innerHTML = tab.view();
 }
 
@@ -1533,6 +1564,7 @@ function subscribeTenantSettings() {
   unsubTenant = onSnapshot(doc(db, 'tenants', currentTenantId), s => {
     const wasAllowed = godownCanCreateOrders();
     tenantSettings = s.exists() ? s.data() : {};
+    if (godownCanCreateOrders()) ensureOrderFormData();
     updateFAB(currentTab);
     // Switched off while a Godown Staff New Order form is open → close it
     if (wasAllowed && !godownCanCreateOrders() && currentProfile?.role === 'manager'
@@ -1581,8 +1613,15 @@ function subscribeOrders() {
   let isFirstLoad = true;
   let prevNewCount = 0;
   let prevAcceptedCount = 0;
-  unsubOrders = onSnapshot(q, snap => {
-    const newCache = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+  unsubOrders = onSnapshot(q, { includeMetadataChanges: true }, snap => {
+    const newCache = snap.docs.map(d => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) }));
+    // Snapshot served from the on-device cache: show it, but don't alert or set the baseline yet
+    if (snap.metadata.fromCache && isFirstLoad) {
+      ordersCache = newCache;
+      rebuildAllOrders();
+      refreshCurrentTab();
+      return;
+    }
     // "New order" alerts ignore orders this user created themselves
     const isAlertNew = o => o.status === 'new' && o.createdBy !== currentProfile?.name;
     if (!isFirstLoad && currentProfile) {
@@ -1626,7 +1665,7 @@ function usesHistory() {
   return ['admin', 'office'].includes(currentProfile?.role);
 }
 // Default history window per role (days). Older dates are fetched on demand.
-const HISTORY_DAYS = { admin: 60, office: 7 };
+const HISTORY_DAYS = { admin: 7, office: 7 };
 const CLOSED = ['dispatched', 'cancelled'];
 
 function rebuildAllOrders() {
@@ -1666,8 +1705,10 @@ function closedOrdersQuery(fromMs, beforeMs) {
 async function moveOrderToHistory(id) {
   try {
     const s = await getDoc(doc(db, 'tenants', currentTenantId, 'orders', id));
-    if (!s.exists() || !CLOSED.includes(s.data().status)) return;
-    setHistory([{ id: s.id, ...s.data() }, ...historyCache]);
+    // estimate: a just-written serverTimestamp (e.g. dispatchedAt) reads as local time, not null
+    const data = s.exists() ? s.data({ serverTimestamps: 'estimate' }) : null;
+    if (!data || !CLOSED.includes(data.status)) return;
+    setHistory([{ id: s.id, ...data }, ...historyCache]);
     refreshCurrentTab();
   } catch(e) {
     console.log('Move to history error:', e.message);
@@ -1751,82 +1792,87 @@ function subscribeDone() {
   // local cache (fewer docs) — don't say "all loaded" until the server confirms.
   unsubDone = onSnapshot(q, { includeMetadataChanges: true }, snap => {
     doneHasMore = snap.size >= n || (snap.metadata.fromCache && snap.size > 0);
-    doneCache = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(o => o.status === 'dispatched');
+    doneCache = snap.docs.map(d => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) })).filter(o => o.status === 'dispatched');
     rebuildAllOrders();
     refreshCurrentTab();
   }, e => console.log('Done tab listener error:', e.message));
 }
 
-async function subscribeCustomers() {
-  // Customers don't change in real-time — use getDocs with 60min sessionStorage TTL
-  // No live listener needed, saves 168 reads × every app open × 5 devices
-  const CUSTOMER_TTL_MINS = 60;
-  const cacheKey = `customers_${currentTenantId}`;
-  const tsKey = `customersTs_${currentTenantId}`;
+// ─── ON-DEVICE SYNC (customers, laminates) ────────────────────────────────────
+// Small, slowly-changing collections are kept on the device (localStorage, survives
+// closing the app) and topped up with ONLY new/changed docs on each open — usually
+// 1–2 reads instead of re-downloading the whole list. Full refresh at most weekly.
+const SYNC_VERSION = 1;
+const FULL_RESYNC_DAYS = 7;
+function syncKey(name) { return `sync_${name}_${currentTenantId}`; }
+function readSyncStore(name) {
   try {
-    const cached = sessionStorage.getItem(cacheKey);
-    const cachedTs = sessionStorage.getItem(tsKey);
-    const ageMinutes = cachedTs ? (Date.now() - Number(cachedTs)) / 60000 : Infinity;
-    if (cached && ageMinutes < CUSTOMER_TTL_MINS) {
-      customersCache = JSON.parse(cached);
-      refreshCurrentTab();
-      console.log(`Customers: served from cache (${Math.round(ageMinutes)}m old)`);
-      return;
-    }
-    const q = query(collection(db, 'tenants', currentTenantId, 'customers'), orderBy('name'));
-    const snap = await getDocs(q);
-    customersCache = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-    try {
-      sessionStorage.setItem(cacheKey, JSON.stringify(customersCache));
-      sessionStorage.setItem(tsKey, Date.now().toString());
-    } catch(e) {
-      // sessionStorage full — skip caching
-    }
+    const st = JSON.parse(localStorage.getItem(syncKey(name)) || 'null');
+    return st && st.v === SYNC_VERSION && Array.isArray(st.docs) ? st : null;
+  } catch(e) { return null; }
+}
+function writeSyncStore(name, st) {
+  try { localStorage.setItem(syncKey(name), JSON.stringify({ ...st, v: SYNC_VERSION })); } catch(e) { /* full — not critical */ }
+}
+function clearSyncStores() {
+  try { Object.keys(localStorage).filter(k => k.startsWith('sync_')).forEach(k => localStorage.removeItem(k)); } catch(e) {}
+}
+// Keep the device copy in step after this device writes (next delta re-reads it anyway)
+function patchSyncStore(name, docs) {
+  const st = readSyncStore(name);
+  if (st) writeSyncStore(name, { ...st, docs });
+}
+async function syncCollection(name, deltaFields) {
+  const col = collection(db, 'tenants', currentTenantId, name);
+  const st = readSyncStore(name);
+  const fresh = st && (Date.now() - st.fullAt) < FULL_RESYNC_DAYS * 86400e3;
+  let docs, fullAt, fetched;
+  if (fresh) {
+    const byId = new Map(st.docs.map(d => [d.id, d]));
+    const since = new Date(st.mark || 0);
+    const snaps = await Promise.all(deltaFields.map(f => getDocs(query(col, where(f, '>', since)))));
+    fetched = 0;
+    snaps.forEach(sn => sn.docs.forEach(d => { byId.set(d.id, { id: d.id, ...d.data() }); fetched++; }));
+    docs = [...byId.values()]; fullAt = st.fullAt;
+  } else {
+    const sn = await getDocs(col);
+    docs = sn.docs.map(d => ({ id: d.id, ...d.data() })); fullAt = Date.now(); fetched = docs.length;
+  }
+  // Mark = newest server timestamp seen (not the phone clock, which may be wrong)
+  const mark = docs.reduce((m, d) => Math.max(m, ...deltaFields.map(f => tsToMillis(d[f]) || 0)), st?.mark || 0);
+  writeSyncStore(name, { docs, fullAt, mark });
+  console.log(`${name}: ${fresh ? 'delta' : 'full'} sync, ${fetched} doc reads, ${docs.length} on device`);
+  return docs;
+}
+
+async function subscribeCustomers() {
+  try {
+    // createdAt catches new customers, updatedAt catches renames
+    const docs = await syncCollection('customers', ['createdAt', 'updatedAt']);
+    customersCache = docs.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
     refreshCurrentTab();
-    console.log(`Customers: fetched ${customersCache.length} docs from Firestore`);
   } catch(e) {
     console.log('Customers load error:', e.message);
   }
 }
 
-// Call after any customer write to invalidate cache and reload
-function invalidateCustomersCache() {
-  const cacheKey = `customers_${currentTenantId}`;
-  const tsKey = `customersTs_${currentTenantId}`;
-  sessionStorage.removeItem(cacheKey);
-  sessionStorage.removeItem(tsKey);
-  subscribeCustomers();
-}
-
 async function subscribeLaminates() {
-  // Laminates are autocomplete only — no real-time needed
-  // Load once per session with 24hr TTL cache
-  const LAMINATES_TTL_MINS = 1440; // 24 hours
-  const cacheKey = `laminates_${currentTenantId}`;
-  const tsKey = `laminatesTs_${currentTenantId}`;
   try {
-    const cached = sessionStorage.getItem(cacheKey);
-    const cachedTs = sessionStorage.getItem(tsKey);
-    const ageMinutes = cachedTs ? (Date.now() - Number(cachedTs)) / 60000 : Infinity;
-    if (cached && ageMinutes < LAMINATES_TTL_MINS) {
-      laminatesCache = JSON.parse(cached);
-      console.log(`Laminates: served from cache (${Math.round(ageMinutes)}m old)`);
-      return;
-    }
-    const snap = await getDocs(collection(db, 'tenants', currentTenantId, 'laminates'));
-    laminatesCache = snap.docs
-      .map(d => ({ id: d.id, ...d.data() }))
-      .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
-    try {
-      sessionStorage.setItem(cacheKey, JSON.stringify(laminatesCache));
-      sessionStorage.setItem(tsKey, Date.now().toString());
-    } catch(e) {
-      // sessionStorage full — skip caching
-    }
-    console.log(`Laminates: fetched ${laminatesCache.length} docs from Firestore`);
+    // Laminates are never edited — new ones only
+    const docs = await syncCollection('laminates', ['createdAt']);
+    laminatesCache = docs.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
   } catch(e) {
     console.log('Laminates load error:', e.message);
   }
+}
+
+// Godown Staff only need customers/laminates for the New Order form — load them
+// only when Super Admin has switched order creation on for this business.
+let orderFormDataLoaded = false;
+function ensureOrderFormData() {
+  if (orderFormDataLoaded) return;
+  orderFormDataLoaded = true;
+  subscribeCustomers(); subscribeLaminates();
 }
 
 async function saveLaminateIfNew(name) {
@@ -1843,19 +1889,24 @@ async function saveLaminateIfNew(name) {
     // Update local cache immediately so autocomplete works in same session
     laminatesCache = [...laminatesCache, { id: ref.id, name: clean }]
       .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
-    // Invalidate sessionStorage so next session gets fresh data
-    sessionStorage.removeItem(`laminates_${currentTenantId}`);
-    sessionStorage.removeItem(`laminatesTs_${currentTenantId}`);
+    patchSyncStore('laminates', laminatesCache);
   } catch(e) {
     // Silent fail — don't interrupt order creation
   }
 }
 
+let usersLoaded = false; // Team list is fetched the first time the Users tab opens
 async function loadUsers() {
-  const q = query(collection(db, 'users'), where('tenantId', '==', currentTenantId));
-  const snap = await getDocs(q);
-  usersCache = snap.docs.map(d => ({ uid: d.id, ...d.data() }));
-  refreshCurrentTab();
+  usersLoaded = true;
+  try {
+    const q = query(collection(db, 'users'), where('tenantId', '==', currentTenantId));
+    const snap = await getDocs(q);
+    usersCache = snap.docs.map(d => ({ uid: d.id, ...d.data() }));
+    refreshCurrentTab();
+  } catch(e) {
+    usersLoaded = false; // retry on next visit
+    console.log('Users load error:', e.message);
+  }
 }
 
 window.toggleUserStatus = async (uid, name, currentlyDisabled) => {
@@ -1935,11 +1986,13 @@ function updateNotesBadge() {
   el.style.display = unread > 0 ? 'inline-block' : 'none';
 }
 
+const NOTES_LIMIT = 100;
 function subscribeNotes() {
   if (unsubNotes) unsubNotes();
   const q = query(
     collection(db, 'tenants', currentTenantId, 'notes'),
-    orderBy('createdAt', 'desc')
+    orderBy('createdAt', 'desc'),
+    limit(NOTES_LIMIT) // bounded — the board never re-downloads years of notes
   );
   unsubNotes = onSnapshot(q, snap => {
     notesCache = snap.docs.map(d => ({ id: d.id, ...d.data() }));
@@ -2489,6 +2542,7 @@ function renderAdminOrders() {
 
 // ─── USERS VIEW (ADMIN) ───────────────────────────────────────────────────────
 function renderUsers() {
+  if (!usersLoaded) loadUsers(); // first visit only — re-renders when loaded
   return `
     <div class="page-header">
       <div><div class="page-title">Team</div><div class="page-sub">${usersCache.length} members</div></div>
@@ -2818,12 +2872,11 @@ function renderCustomerList() {
     c.phone.includes(custSearchQ)
   );
   return filtered.length ? filtered.map(c => {
-    const cos = allOrdersCache.filter(o=>o.customer?.phone===c.phone);
     return `<div class="cust-item" onclick="openCustomerDetail('${c.id}')">
       <div class="cust-avatar">${initials(c.name)}</div>
       <div>
         <div class="cust-name">${esc(c.name)}</div>
-        <div class="cust-meta">${esc(c.phone)} · ${cos.length} order${cos.length!==1?'s':''}</div>
+        <div class="cust-meta">${esc(c.phone)}</div>
       </div>
     </div>`;
   }).join('')
@@ -3486,8 +3539,8 @@ function parsePhone(raw) {
 async function isPhoneTaken(phone) {
   // Check cache first — cache is TTL-managed so it's reliable
   if (customersCache.find(c => c.phone === phone)) return true;
-  // Only hit Firestore if cache is empty (first load edge case)
-  if (customersCache.length > 0) return false;
+  // Device copy may lag another phone by a few minutes — confirm with the server
+  // (1 read, only when adding a customer) so duplicates can't slip through
   const q = query(collection(db, 'tenants', currentTenantId, 'customers'), where('phone', '==', phone));
   const snap = await getDocs(q);
   return !snap.empty;
@@ -3632,12 +3685,11 @@ window.submitNewOrder = async () => {
       showErr('orderErr', `⚠ Phone already linked to "${existing?.name || 'another customer'}". Search and select them instead.`);
       return;
     }
-    const custRef = await addDoc(collection(db, 'tenants', currentTenantId, 'customers'), { name:newCustName, phone:newCustPhone, createdAt:serverTimestamp() });
+    const custRef = await addDoc(collection(db, 'tenants', currentTenantId, 'customers'), { name:newCustName, phone:newCustPhone, createdAt:serverTimestamp(), updatedAt:serverTimestamp() });
     // Add to local cache immediately so next order creation shows this customer
     customersCache = [...customersCache, { id: custRef.id, name:newCustName, phone:newCustPhone }]
       .sort((a,b) => a.name.localeCompare(b.name));
-    sessionStorage.removeItem(`customers_${currentTenantId}`);
-    sessionStorage.removeItem(`customersTs_${currentTenantId}`);
+    patchSyncStore('customers', customersCache);
     customer = { name:newCustName, phone:newCustPhone };
   } else if (custId) {
     // Existing customer selected
@@ -3799,11 +3851,10 @@ window.saveNewCustomer = async () => {
       btn.disabled = false; btn.textContent = 'Save Customer';
       return;
     }
-    const ref = await addDoc(collection(db, 'tenants', currentTenantId, 'customers'), { name, phone, createdAt: serverTimestamp() });
-    // Update local cache directly + invalidate sessionStorage so next full load is fresh
+    const ref = await addDoc(collection(db, 'tenants', currentTenantId, 'customers'), { name, phone, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
+    // Update local cache directly + device copy
     customersCache = [...customersCache, { id: ref.id, name, phone }].sort((a,b)=>a.name.localeCompare(b.name));
-    sessionStorage.removeItem(`customers_${currentTenantId}`);
-    sessionStorage.removeItem(`customersTs_${currentTenantId}`);
+    patchSyncStore('customers', customersCache);
     closeForm();
     showToast('✓ Customer added');
     refreshCurrentTab();
@@ -3812,9 +3863,31 @@ window.saveNewCustomer = async () => {
   }
 };
 
+// Customer detail needs the customer's whole history, not just the loaded window:
+// fetch it once per customer per session (reads = that customer's orders only).
+const custHistoryLoaded = new Set();
+async function ensureCustomerHistory(phone) {
+  if (!usesHistory() || !phone || custHistoryLoaded.has(phone)) return false;
+  custHistoryLoaded.add(phone);
+  try {
+    const snap = await getDocs(query(collection(db, 'tenants', currentTenantId, 'orders'), where('customer.phone', '==', phone)));
+    setHistory([...historyCache, ...snap.docs.map(d => ({ id: d.id, ...d.data() }))]);
+    return true;
+  } catch(e) {
+    custHistoryLoaded.delete(phone);
+    console.log('Customer history load error:', e.message);
+    return false;
+  }
+}
+
 window.openCustomerDetail = (id) => {
   const c = customersCache.find(x=>x.id===id);
   if (!c) return;
+  const loadingHistory = usesHistory() && !custHistoryLoaded.has(c.phone);
+  if (loadingHistory) ensureCustomerHistory(c.phone).then(changed => {
+    if (changed && document.getElementById('detailModal').classList.contains('open')
+        && document.getElementById('cust-detail-' + id)) openCustomerDetail(id);
+  });
   const cos = allOrdersCache.filter(o=>o.customer?.phone===c.phone);
   const totalSheets = cos.reduce((a,o)=>a+(o.items||[]).filter(i=>i.type!=='separator').reduce((b,i)=>b+(Number(i.qty)||0),0),0);
   document.getElementById('detailContent').innerHTML = `
@@ -3836,8 +3909,8 @@ window.openCustomerDetail = (id) => {
       <div class="stat-card"><div class="stat-val">${cos.length}</div><div class="stat-label">Total orders</div></div>
       <div class="stat-card"><div class="stat-val">${totalSheets}</div><div class="stat-label">Total sheets</div></div>
     </div>
-    <div class="sec-label">Order History</div>
-    ${cos.length ? cos.slice().map(o=>orderCardHtml(o,false)).join('') 
+    <div class="sec-label" id="cust-detail-${esc(id)}">Order History${loadingHistory ? ' <span style="font-weight:400;color:var(--text3);">· loading older orders…</span>' : ''}</div>
+    ${cos.length ? cos.slice().sort((a,b)=>tsToMillis(b.createdAt)-tsToMillis(a.createdAt)).map(o=>orderCardHtml(o,false)).join('') 
       : `<div class="empty-state"><div class="empty-icon">📋</div><div class="empty-text">No orders yet</div></div>`}
     <button class="btn-outline" style="width:100%;margin-top:8px;" onclick="closeDetail()">Close</button>`;
   document.getElementById('detailModal').classList.add('open');
@@ -3868,11 +3941,11 @@ window.saveEditCustomer = async (id) => {
   const btn = document.getElementById('saveEditCustBtn');
   btn.disabled = true; btn.textContent = 'Saving...';
   try {
-    await updateDoc(doc(db, 'tenants', currentTenantId, 'customers', id), { name });
+    // updatedAt lets every other device pick up the rename with a 1-read delta sync
+    await updateDoc(doc(db, 'tenants', currentTenantId, 'customers', id), { name, updatedAt: serverTimestamp() });
     // Update local cache directly
     customersCache = customersCache.map(c => c.id === id ? { ...c, name } : c);
-    sessionStorage.removeItem(`customers_${currentTenantId}`);
-    sessionStorage.removeItem(`customersTs_${currentTenantId}`);
+    patchSyncStore('customers', customersCache);
     closeForm();
     showToast('✓ Customer name updated');
     refreshCurrentTab();
