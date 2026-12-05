@@ -59,7 +59,7 @@ XSS, read costs, and Reports older than 60 days.
 
 ## 6. Business and legal
 
-- [ ] *(Draft privacy notice written — waiting for owner review.)* **Personal data.** Customer phone numbers are covered by India's DPDP Act
+- [x] *(Done in v1.3.36: privacy.html, linked from login; 8-year retention, error reports purged after 90 days)* **Personal data.** Customer phone numbers are covered by India's DPDP Act
   2023. Add a privacy note and decide on a data-retention policy.
 - [x] *(Checked: 31 Mar 23:59 IST → 2627, 1 Apr 00:01 IST → 2728, counter restarts at 0001)* **Financial-year rollover.** Check that the order counter
   (`DP-YYYY-NNNN`, `meta/orderCounter.fy`) resets correctly on 1 April.
@@ -83,6 +83,5 @@ self-hosted Chart.js, 8-character passwords). These need the owner in a console:
   Cloud Firestore, Firebase Installations.
 - [ ] **Firebase Auth → Settings:** password policy (min 8) and email-enumeration protection.
 - [ ] **App Check** (see section 3).
-- [ ] **Public repo:** GitHub Pages publishes every file here, including BACKLOG.md
-  and CLAUDE.md. Make the repo private (needs GitHub Pro for Pages) or move
-  internal notes elsewhere.
+- [x] *(Done in v1.3.36: `_config.yml` excludes notes, tests and rules from the website. Repo itself stays public; it holds no secrets.)* **Public repo:** GitHub Pages published every file here, including BACKLOG.md
+  and CLAUDE.md.

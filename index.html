@@ -328,7 +328,7 @@ transition:transform 0.15s;}
     <div style="text-align:center;margin-top:12px;">
       <button id="forgotBtn" onclick="doForgotPassword()" style="background:none;border:none;color:var(--text2);font-size:12px;text-decoration:underline;cursor:pointer;font-family:inherit;">Forgot password?</button>
     </div>
-    <div style="text-align:center;margin-top:16px;font-size:11px;color:var(--text3);">DispatchPro · by AppCentrik · <span id="footerVer"></span></div>
+    <div style="text-align:center;margin-top:16px;font-size:11px;color:var(--text3);">DispatchPro · by AppCentrik · <span id="footerVer"></span> · <a href="privacy.html" target="_blank" rel="noopener" style="color:var(--text2);">Privacy</a></div>
   </div>
 </div>
 
@@ -419,9 +419,19 @@ const app2 = initializeApp({
 const auth2 = getAuth(app2);
 
 // ─── VERSION ─────────────────────────────────────────────────────────────────
-const APP_VERSION = 'v1.3.35';
+const APP_VERSION = 'v1.3.36';
 const APP_BUILD   = '6 Dec 2026';
 const CHANGELOG = [
+  {
+    version: 'v1.3.36',
+    date: '6 Dec 2026',
+    tag: 'Privacy',
+    changes: [
+      'Privacy notice added (India DPDP Act 2023): "Privacy" link at the bottom of the login screen',
+      'Error reports older than 90 days are deleted automatically when the Super Admin opens the Errors tab',
+      'Internal notes and test files are no longer published on the website',
+    ]
+  },
   {
     version: 'v1.3.35',
     date: '6 Dec 2026',
@@ -3120,11 +3130,27 @@ async function loadErrorLogs() {
   try {
     const snap = await getDocs(query(collection(db, 'errorLogs'), orderBy('at', 'desc'), limit(50)));
     errorLogsCache = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    purgeOldErrorLogs();
   } catch(e) {
     errorLogsCache = [];
     showToast('Could not load error logs');
   }
   refreshCurrentTab();
+}
+// Privacy notice promises error reports are kept 90 days: delete older ones
+// (up to 400 per visit) whenever the Super Admin opens the Errors tab
+async function purgeOldErrorLogs() {
+  try {
+    const cutoff = new Date(Date.now() - 90 * 86400e3);
+    const old = await getDocs(query(collection(db, 'errorLogs'), where('at', '<', cutoff), limit(400)));
+    if (old.empty) return;
+    const batch = writeBatch(db);
+    old.docs.forEach(d => batch.delete(d.ref));
+    await batch.commit();
+    console.log(`Error logs: deleted ${old.size} older than 90 days`);
+  } catch(e) {
+    console.log('Error log cleanup failed:', e.message);
+  }
 }
 window.refreshErrorLogs = () => { errorLogsCache = null; refreshCurrentTab(); };
 function renderErrorLogs() {
