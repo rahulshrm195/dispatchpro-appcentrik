@@ -182,6 +182,19 @@ test('admin can cancel; nobody can delete orders', async () => {
   await assertFails(deleteDoc(doc(as('adminA'), 'tenants/acme/orders/o_ready')));
 });
 
+// ── Error logs ────────────────────────────────────────────────────────────────
+const errLog = (uid, extra = {}) => ({ uid, name: 'n', role: 'floor', tenantId: 'acme', kind: 'crash', message: 'boom',
+  code: '', stack: '', extra: '{}', version: 'v1', ua: 'ua', at: serverTimestamp(), ...extra });
+test('errorLogs: staff file reports about themselves; only superadmin reads', async () => {
+  await assertSucceeds(addDoc(collection(as('floorA'), 'errorLogs'), errLog('floorA')));
+  await assertFails(addDoc(collection(as('floorA'), 'errorLogs'), errLog('adminA')));              // pretending to be someone else
+  await assertFails(addDoc(collection(as('floorA'), 'errorLogs'), errLog('floorA', { evil: 'x' }))); // extra fields
+  await assertFails(addDoc(collection(as('floorA'), 'errorLogs'), errLog('floorA', { message: 'x'.repeat(501) })));
+  await assertFails(addDoc(collection(anon(), 'errorLogs'), errLog('nobody')));
+  await assertFails(getDocs(collection(as('adminA'), 'errorLogs')));
+  await assertSucceeds(getDocs(collection(as('super'), 'errorLogs')));
+});
+
 // ── Customers, laminates, notes ───────────────────────────────────────────────
 test('customers: office adds (godown staff only with switch on), only admin renames, phone locked', async () => {
   await assertSucceeds(addDoc(collection(as('officeA'), 'tenants/acme/customers'), { name: 'New', phone: '9000000000', createdAt: serverTimestamp() }));

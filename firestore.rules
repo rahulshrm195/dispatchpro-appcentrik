@@ -105,6 +105,22 @@ service cloud.firestore {
       allow delete: if isSuper();
     }
 
+    // ── Error reports from phones (Super Admin → Errors) ─────────────────────
+    // Any signed-in staff member can file a report about themselves; fields and
+    // sizes are fixed so this can't be used to store arbitrary data.
+    match /errorLogs/{logId} {
+      allow create: if hasProfile()
+                    && request.resource.data.uid == request.auth.uid
+                    && request.resource.data.keys().hasOnly(['uid', 'name', 'role', 'tenantId', 'kind', 'message',
+                                                             'code', 'stack', 'extra', 'version', 'ua', 'at'])
+                    && request.resource.data.message is string && request.resource.data.message.size() <= 500
+                    && request.resource.data.stack is string && request.resource.data.stack.size() <= 1500
+                    && request.resource.data.extra is string && request.resource.data.extra.size() <= 500
+                    && request.resource.data.ua is string && request.resource.data.ua.size() <= 200;
+      allow read, delete: if isSuper();
+      allow update: if false;
+    }
+
     // ── Tenants ──────────────────────────────────────────────────────────────
     match /tenants/{t} {
       // Members may read their own tenant doc even when it is inactive, so the
