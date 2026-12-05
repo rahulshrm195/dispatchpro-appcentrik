@@ -10,7 +10,7 @@ XSS, read costs, and Reports older than 60 days.
 
 ## 1. Code fixes (planned as v1.3.30)
 
-- [ ] **The Orders tab opens on yesterday between 00:00 and 05:30 IST.** The
+- [x] *(Done in v1.3.32.)* **The Orders tab opens on yesterday between 00:00 and 05:30 IST.** The
   default `filterDate` uses UTC: `new Date().toISOString()` in `index.html`.
   Use `getTodayStr()` instead.
 - [ ] **Status buttons fail silently.** Accept, Start Packing, Mark Ready and
@@ -42,7 +42,7 @@ XSS, read costs, and Reports older than 60 days.
 
 ## 4. Reliability in the godown
 
-- [ ] **No offline cache.** Turn on Firestore's offline cache
+- [x] *(Done in v1.3.32: persistent cache is on; still test on a real phone with weak signal.)* **No offline cache.** Turn on Firestore's offline cache
   (`persistentLocalCache`), then test on a real phone with weak signal.
 - [ ] **Two people acting on the same order.** Test what happens when two
   managers tap Accept on the same order at once, and make sure the second one
