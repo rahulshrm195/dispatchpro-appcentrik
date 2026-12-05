@@ -396,9 +396,17 @@ const app2 = initializeApp({
 const auth2 = getAuth(app2);
 
 // ─── VERSION ─────────────────────────────────────────────────────────────────
-const APP_VERSION = 'v1.3.32';
+const APP_VERSION = 'v1.3.33';
 const APP_BUILD   = '5 Dec 2026';
 const CHANGELOG = [
+  {
+    version: 'v1.3.33',
+    date: '6 Dec 2026',
+    tag: 'Performance',
+    changes: [
+      'Admin and Office keep the last 7 days of dispatched/cancelled orders on the phone — each open only downloads orders closed since the last check (was: the whole week on every reopen)',
+    ]
+  },
   {
     version: 'v1.3.32',
     date: '5 Dec 2026',
@@ -1675,22 +1683,29 @@ function rebuildAllOrders() {
   else allOrdersCache = ordersCache;
 }
 
-function historyKeys() {
-  const r = currentProfile.role, t = currentTenantId;
-  return { data: `${r}History_${t}`, ts: `${r}HistoryTs_${t}`, from: `${r}HistoryFrom_${t}` };
+// Closed orders for the default window are kept on the device (localStorage, survives
+// closing the app). Closed orders can't be edited, so each open only asks for orders
+// dispatched/cancelled since the last check: usually 2 reads instead of the whole window.
+function histStoreName() { return `hist_${currentProfile.role}`; }
+function windowStartMs() {
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  d.setDate(d.getDate() - HISTORY_DAYS[currentProfile.role]);
+  return d.getTime();
+}
+// What the device copy keeps: the default window, plus anything dispatched today
+function inDeviceWindow(o) {
+  return tsToMillis(o.createdAt) >= windowStartMs() || isToday(o.dispatchedAt);
 }
 
-// Replace historyCache (deduped, newest first) and persist it for this browser session
+// Replace historyCache (deduped, newest first) and keep the device copy in step
 function setHistory(list) {
   const byId = new Map();
   list.forEach(o => { if (CLOSED.includes(o.status)) byId.set(o.id, o); });
   historyCache = [...byId.values()].sort((a, b) => tsToMillis(b.createdAt) - tsToMillis(a.createdAt));
   rebuildAllOrders();
-  try {
-    const k = historyKeys();
-    sessionStorage.setItem(k.data, JSON.stringify(historyCache));
-    sessionStorage.setItem(k.from, String(historyLoadedFrom));
-  } catch(e) { /* sessionStorage full — not critical */ }
+  // Older orders fetched on demand stay in memory only — keeps device storage small
+  patchSyncStore(histStoreName(), historyCache.filter(inDeviceWindow));
 }
 
 function closedOrdersQuery(fromMs, beforeMs) {
@@ -1715,43 +1730,48 @@ async function moveOrderToHistory(id) {
   }
 }
 
-// Admin + office — load closed orders for the default window via getDocs
-// (no real-time needed), with a 30-minute sessionStorage cache.
+// Admin + office — closed orders for the default window: device copy + delta
 function loadHistory() {
   if (!usesHistory()) return Promise.resolve();
   historyQueue = (async () => {
-    const HISTORY_TTL_MINS = 30;
-    const k = historyKeys();
     try {
-      const cached = sessionStorage.getItem(k.data);
-      const cachedTs = Number(sessionStorage.getItem(k.ts) || 0);
-      const cachedFrom = Number(sessionStorage.getItem(k.from) || 0);
-      const ageMinutes = cachedTs ? (Date.now() - cachedTs) / 60000 : Infinity;
-      if (cached && cachedFrom && ageMinutes < HISTORY_TTL_MINS) {
-        // Use cached data — zero Firestore reads
-        historyLoadedFrom = cachedFrom;
-        historyCache = JSON.parse(cached);
-        rebuildAllOrders();
-        refreshCurrentTab();
-        console.log(`History: served from cache (${Math.round(ageMinutes)}m old)`);
-        return;
-      }
-      const since = new Date();
-      since.setHours(0, 0, 0, 0);
-      since.setDate(since.getDate() - HISTORY_DAYS[currentProfile.role]);
-      const startOfToday = new Date();
-      startOfToday.setHours(0, 0, 0, 0);
+      const since = windowStartMs();
+      const name = histStoreName();
+      const st = readSyncStore(name);
+      const fresh = st && st.from <= since && (Date.now() - st.fullAt) < FULL_RESYNC_DAYS * 86400e3;
       const base = collection(db, 'tenants', currentTenantId, 'orders');
-      const [snap, todaySnap] = await Promise.all([
-        getDocs(closedOrdersQuery(since.getTime())),
-        // Orders dispatched today that were created before the window (single-field index)
-        getDocs(query(base, where('dispatchedAt', '>=', startOfToday)))
-      ]);
-      historyLoadedFrom = since.getTime();
-      setHistory([...snap.docs, ...todaySnap.docs].map(d => ({ id: d.id, ...d.data() })));
-      try { sessionStorage.setItem(k.ts, Date.now().toString()); } catch(e) {}
+      const docsOf = sn => sn.docs.map(d => ({ id: d.id, ...d.data() }));
+      let fetchedDocs;
+      if (fresh) {
+        // Show the device copy straight away, then top it up
+        historyLoadedFrom = since;
+        setHistory([...historyCache, ...st.docs.filter(inDeviceWindow)]);
+        refreshCurrentTab();
+        const [d, c] = await Promise.all([
+          getDocs(query(base, where('dispatchedAt', '>', new Date(st.markD || 0)))),
+          getDocs(query(base, where('cancelledAt', '>', new Date(st.markC || 0))))
+        ]);
+        fetchedDocs = [...docsOf(d), ...docsOf(c)];
+      } else {
+        const startOfToday = new Date();
+        startOfToday.setHours(0, 0, 0, 0);
+        const [snap, todaySnap] = await Promise.all([
+          getDocs(closedOrdersQuery(since)),
+          // Orders dispatched today that were created before the window (single-field index)
+          getDocs(query(base, where('dispatchedAt', '>=', startOfToday)))
+        ]);
+        fetchedDocs = [...docsOf(snap), ...docsOf(todaySnap)];
+      }
+      // Marks come only from server-fetched docs (never from local estimates / phone clock)
+      // Floor at the window start so an empty window never means "fetch everything ever"
+      const markD = fetchedDocs.reduce((m, o) => Math.max(m, tsToMillis(o.dispatchedAt) || 0), fresh ? (st.markD || since) : since);
+      const markC = fetchedDocs.reduce((m, o) => Math.max(m, tsToMillis(o.cancelledAt) || 0), fresh ? (st.markC || since) : since);
+      writeSyncStore(name, { docs: [], fullAt: fresh ? st.fullAt : Date.now(), from: fresh ? st.from : since, markD, markC });
+      historyLoadedFrom = since;
+      // Keep what's already in memory (device copy, on-demand loads) — fetched docs win on conflicts
+      setHistory([...historyCache, ...fetchedDocs]);
       refreshCurrentTab();
-      console.log(`History: fetched ${historyCache.length} docs from Firestore`);
+      console.log(`History: ${fresh ? 'delta' : 'full'} sync, ${fetchedDocs.length} doc reads, ${historyCache.length} in memory`);
     } catch(e) {
       console.log('History load error:', e.message);
     }
