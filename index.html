@@ -359,7 +359,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/fireba
 import { getAuth, signInWithEmailAndPassword, signOut, createUserWithEmailAndPassword, onAuthStateChanged }
   from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, doc, getDoc, setDoc, addDoc, updateDoc, deleteDoc,
-  collection, query, where, orderBy, onSnapshot, getDocs, increment, serverTimestamp, writeBatch }
+  collection, query, where, orderBy, onSnapshot, getDocs, increment, serverTimestamp, writeBatch, runTransaction }
   from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 
 // ─── FIREBASE INIT ────────────────────────────────────────────────────────────
@@ -386,9 +386,23 @@ const app2 = initializeApp({
 const auth2 = getAuth(app2);
 
 // ─── VERSION ─────────────────────────────────────────────────────────────────
-const APP_VERSION = 'v1.3.27';
-const APP_BUILD   = '30 May 2026';
+const APP_VERSION = 'v1.3.28';
+const APP_BUILD   = '5 Dec 2026';
 const CHANGELOG = [
+  {
+    version: 'v1.3.28',
+    date: '5 Dec 2026',
+    tag: 'Bug Fix',
+    changes: [
+      'Fixed: Customer, user or laminate names containing an apostrophe (e.g. Sharma\'s Interiors) broke Select customer, Mark Ready, Edit and other buttons',
+      'Fixed: Two staff creating orders at the same moment could get the same order number — counter and order now saved in one transaction',
+      'Fixed: Sheets chart and Top 5 Customers by sheets still showed NaN for orders with Site separators',
+      'Fixed: Undispatched Project orders and Hold orders disappeared from the Orders list after the day they were created',
+      'Fixed: Laminate autocomplete suggestions were not appearing while typing',
+      'Fixed: Admin Dashboard, Orders and Reports dropped orders that were dispatched or cancelled while the admin was logged in',
+      'Security: users of a deactivated business account now see a clear message at login',
+    ]
+  },
   {
     version: 'v1.3.27',
     date: '13 Aug 2026',
@@ -1032,6 +1046,19 @@ function getAgeHtml(o) {
 function initials(name) {
   return (name || '').split(' ').slice(0,2).map(w=>w[0]).join('').toUpperCase();
 }
+// HTML-escape a value for use inside element text or a quoted attribute
+function esc(v) {
+  return String(v ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+// Encode a value as a JS string literal safe to embed in an inline onclick="..." handler.
+// Use WITHOUT surrounding quotes: onclick="fn(${jsArg(name)})"
+function jsArg(v) {
+  return esc(JSON.stringify(String(v ?? '')));
+}
+// Total sheets in an order — skips Site separator rows and bad quantities
+function sheetCount(o) {
+  return (o?.items||[]).filter(i=>i.type!=='separator').reduce((a,i)=>a+(Number(i.qty)||0),0);
+}
 function showToast(msg) {
   const t = document.getElementById('toast');
   t.textContent = msg;
@@ -1093,6 +1120,21 @@ onAuthStateChanged(auth, async (user) => {
       showLogin();
       setTimeout(() => showErr('loginErr', '⚠ Your account has been deactivated. Contact your admin.'), 400);
       return;
+    }
+    // Block users of a deactivated tenant (business account switched off by AppCentrik)
+    if (currentProfile.tenantId) {
+      try {
+        const tSnap = await getDoc(doc(db, 'tenants', currentProfile.tenantId));
+        if (tSnap.exists() && tSnap.data().active === false) {
+          await signOut(auth);
+          hideLoading();
+          showLogin();
+          setTimeout(() => showErr('loginErr', '⚠ This business account is inactive. Please contact AppCentrik.'), 400);
+          return;
+        }
+      } catch(e) {
+        // Could not read tenant — continue; server-side rules still enforce access
+      }
     }
     currentTenantId = currentProfile.tenantId || null;
     hideLoading();
@@ -1496,6 +1538,11 @@ function subscribeOrders() {
       isFirstLoad = false;
     }
     ordersCache = newCache;
+    // Admin: an order dispatched/cancelled while the app is open leaves this active
+    // listener — move it into history so Dashboard, Orders and Reports keep counting it.
+    if (currentProfile.role === 'admin') {
+      snap.docChanges().filter(c => c.type === 'removed').forEach(c => moveOrderToHistory(c.doc.id));
+    }
     // For admin, rebuild allOrdersCache combining active + history
     if (currentProfile.role === 'admin') {
       allOrdersCache = [...ordersCache, ...historyCache];
@@ -1504,6 +1551,20 @@ function subscribeOrders() {
     }
     refreshCurrentTab();
   });
+}
+
+// Admin only — fetch one order that just left the active listener and add it to history
+async function moveOrderToHistory(id) {
+  try {
+    const s = await getDoc(doc(db, 'tenants', currentTenantId, 'orders', id));
+    if (!s.exists() || !['dispatched', 'cancelled'].includes(s.data().status)) return;
+    historyCache = [{ id: s.id, ...s.data() }, ...historyCache.filter(o => o.id !== id)];
+    allOrdersCache = [...ordersCache, ...historyCache];
+    try { sessionStorage.setItem(`adminHistory_${currentTenantId}`, JSON.stringify(historyCache)); } catch(e) {}
+    refreshCurrentTab();
+  } catch(e) {
+    console.log('Move to history error:', e.message);
+  }
 }
 
 // Admin only — load dispatched + cancelled history once via getDocs (no real-time needed)
@@ -1672,7 +1733,7 @@ window.openEditUser = (uid, currentName) => {
     <div id="editUserErr" class="err-msg"></div>
     <div class="form-group">
       <label class="form-label">Full name</label>
-      <input class="form-input" id="edit-user-name" value="${currentName}" placeholder="Enter name"/>
+      <input class="form-input" id="edit-user-name" value="${esc(currentName)}" placeholder="Enter name"/>
     </div>
     <div class="action-row">
       <button class="btn-outline" onclick="closeForm()">Cancel</button>
@@ -1884,7 +1945,7 @@ window.openEditNote = (id) => {
     </div>
     <div class="form-group">
       <label class="form-label">Note</label>
-      <textarea class="form-input" id="note-text" rows="4" style="resize:vertical;min-height:100px;font-size:16px;">${n.text||''}</textarea>
+      <textarea class="form-input" id="note-text" rows="4" style="resize:vertical;min-height:100px;font-size:16px;">${esc(n.text||'')}</textarea>
     </div>
     <div class="action-row">
       <button class="btn-outline" onclick="closeForm()">Cancel</button>
@@ -1950,7 +2011,8 @@ function orderCardHtml(o, showAge) {
 function renderOfficeOrders() {
   const statusFilters = ['all','new','project','accepted','prep','ready','dispatched','cancelled'];
   const isTodaySelected = filterDate === getTodayStr();
-  const ACTIVE = ['new','accepted','prep','ready'];
+  // Unfinished orders carry forward to every date (project = awaiting direct dispatch)
+  const ACTIVE = ['new','project','accepted','prep','ready'];
   const todayStr = getTodayStr();
   const isViewingToday = filterDate === todayStr;
   const filtered = ordersCache.filter(o => {
@@ -2187,7 +2249,7 @@ function renderFloorPacked() {
               <button class="kiosk-roll-btn" onclick="changeRolls('${o.id}',1)">+</button>
             </div>
           </div>
-          <button class="kiosk-btn" onclick="confirmMarkReady('${o.id}','${o.customer?.name||"Order"}')">✓ Mark Ready for Dispatch</button>
+          <button class="kiosk-btn" onclick="confirmMarkReady('${o.id}',${jsArg(o.customer?.name||'Order')})">✓ Mark Ready for Dispatch</button>
         </div>`;
       }).join('')
       : `<div class="empty-state"><div class="empty-icon">📦</div><div class="empty-text">No orders in packing</div></div>`}
@@ -2242,7 +2304,8 @@ function renderAdminDash() {
 function renderAdminOrders() {
   const statusFilters = ['all','new','hold','project','accepted','prep','ready','dispatched','cancelled'];
   const isTodaySelected = filterDate === getTodayStr();
-  const ACTIVE = ['new','accepted','prep','ready'];
+  // Unfinished orders carry forward to every date — includes hold and undispatched project orders
+  const ACTIVE = ['new','hold','project','accepted','prep','ready'];
   const todayStr = getTodayStr();
   const isViewingToday = filterDate === todayStr;
   const filtered = allOrdersCache.filter(o => {
@@ -2306,12 +2369,12 @@ function renderUsers() {
             ${getRoleBadge(u.role)}
             ${!isMe ? `
               <div style="display:flex;gap:6px;">
-                <button onclick="openEditUser('${u.uid}','${u.name.replace(/'/g,"\'")}')"
+                <button onclick="openEditUser('${u.uid}',${jsArg(u.name)})"
                   style="font-size:10px;padding:2px 8px;border-radius:20px;border:1px solid var(--border2);
                   background:var(--bg3);color:var(--text2);cursor:pointer;">
                   ✏️ Edit
                 </button>
-                <button onclick="toggleUserStatus('${u.uid}','${u.name}',${isDisabled})"
+                <button onclick="toggleUserStatus('${u.uid}',${jsArg(u.name)},${isDisabled})"
                   style="font-size:10px;padding:2px 8px;border-radius:20px;border:1px solid ${isDisabled?'var(--green)':'var(--red)'};
                   background:${isDisabled?'var(--green-bg)':'var(--red-bg)'};color:${isDisabled?'var(--green)':'var(--red)'};cursor:pointer;">
                   ${isDisabled?'Activate':'Deactivate'}
@@ -2396,7 +2459,7 @@ function renderReports() {
   const dates = getDatesInRange();
   const activeOrders = orders.filter(o => o.status !== 'cancelled');
   const totalOrders = activeOrders.length;
-  const totalSheets = activeOrders.reduce((a,o) => a + (o.items||[]).filter(i=>i.type!=='separator').reduce((b,i) => b + (Number(i.qty)||0), 0), 0);
+  const totalSheets = activeOrders.reduce((a,o) => a + sheetCount(o), 0);
   const totalDispatched = orders.filter(o => o.status === 'dispatched').length;
   const totalCancelled = orders.filter(o => o.status === 'cancelled').length;
   const dispTimes = orders.filter(o => o.status === 'dispatched' && o.dispatchedAt && o.createdAt)
@@ -2418,7 +2481,7 @@ function renderReports() {
     chartLabels = dates.map(formatDateShort);
     chartOrders = dates.map(d => activeOrders.filter(o => isSameDate(o.createdAt, d)).length);
     chartSheets = dates.map(d => activeOrders.filter(o => isSameDate(o.createdAt, d))
-      .reduce((a,o) => a + (o.items||[]).reduce((b,i) => b + Number(i.qty), 0), 0));
+      .reduce((a,o) => a + sheetCount(o), 0));
     chartSubtitle = 'Daily';
   } else {
     // Monthly bars — group by month
@@ -2429,7 +2492,7 @@ function renderReports() {
       const key = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
       if (!monthMap[key]) monthMap[key] = { orders: 0, sheets: 0 };
       monthMap[key].orders++;
-      monthMap[key].sheets += (o.items||[]).reduce((a,i) => a + Number(i.qty), 0);
+      monthMap[key].sheets += sheetCount(o);
     });
     const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
     // Fill in all months in range even if 0
@@ -2451,7 +2514,7 @@ function renderReports() {
   activeOrders.forEach(o => {
     const name = o.customer?.name || 'Unknown';
     custOrders[name] = (custOrders[name] || 0) + 1;
-    custSheets[name] = (custSheets[name] || 0) + (o.items||[]).reduce((a,i) => a + Number(i.qty), 0);
+    custSheets[name] = (custSheets[name] || 0) + sheetCount(o);
   });
   const top5Orders = Object.entries(custOrders).sort((a,b) => b[1]-a[1]).slice(0,5);
   const top5Sheets = Object.entries(custSheets).sort((a,b) => b[1]-a[1]).slice(0,5);
@@ -2651,10 +2714,10 @@ function renderSuperTenants() {
             <span class="tenant-status ${t.active!==false?'tenant-active':'tenant-inactive'}">${t.active!==false?'Active':'Inactive'}</span>
           </div>
           <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;">
-            <button class="btn-outline" style="flex:1;padding:9px;font-size:12px;" onclick="openAddTenantUser('${t.id}','${t.name}')">+ Add User</button>
-            <button class="btn-outline" style="flex:1;padding:9px;font-size:12px;" onclick="viewTenantUsers('${t.id}','${t.name}')">View Users</button>
+            <button class="btn-outline" style="flex:1;padding:9px;font-size:12px;" onclick="openAddTenantUser('${t.id}',${jsArg(t.name)})">+ Add User</button>
+            <button class="btn-outline" style="flex:1;padding:9px;font-size:12px;" onclick="viewTenantUsers('${t.id}',${jsArg(t.name)})">View Users</button>
             <button class="btn-outline" style="flex:1;padding:9px;font-size:12px;" onclick="toggleTenant('${t.id}',${t.active!==false})">${t.active!==false?'Deactivate':'Activate'}</button>
-            <button style="flex:1;padding:9px;font-size:12px;background:var(--red-bg);color:var(--red);border:1px solid #fecaca;border-radius:var(--radius);cursor:pointer;" onclick="confirmDeleteTenant('${t.id}','${t.name}')">🗑 Delete</button>
+            <button style="flex:1;padding:9px;font-size:12px;background:var(--red-bg);color:var(--red);border:1px solid #fecaca;border-radius:var(--radius);cursor:pointer;" onclick="confirmDeleteTenant('${t.id}',${jsArg(t.name)})">🗑 Delete</button>
           </div>
         </div>`).join('')
         : `<div class="empty-state"><div class="empty-icon">🏢</div><div class="empty-text">No tenants yet</div><div class="empty-sub">Create your first client</div></div>`}
@@ -3211,12 +3274,12 @@ function buildItemRow(i) {
     <div class="lam-wrap">
       <input class="form-input" style="width:100%;margin-bottom:0;" placeholder="Laminate name / code"
         id="item-lam-${i}" value="${newOrderItems[i].laminate}"
-        oninput="newOrderItems[${i}].laminate=this.value; showLamSuggestions(${i}, this.value)"
+        oninput="showLamSuggestions(${i}, this.value)"
         onblur="hideLamSuggestions(${i})"
         autocomplete="off"/>
       <div class="lam-suggestions" id="lam-sug-${i}" style="display:none;"></div>
     </div>
-    <input class="form-input item-qty" placeholder="Qty" type="number" id="item-qty-${i}" value="${newOrderItems[i].qty}" oninput="newOrderItems[${i}].qty=this.value"/>
+    <input class="form-input item-qty" placeholder="Qty" type="number" id="item-qty-${i}" value="${newOrderItems[i].qty}"/>
     ${i>0?`<button class="item-del" onclick="removeItem(${i})">✕</button>`:'<div style="width:36px;flex-shrink:0;"></div>'}
   </div>`;
 }
@@ -3229,7 +3292,7 @@ window.showLamSuggestions = (i, val) => {
   const matches = laminatesCache.filter(l => l.name.toUpperCase().includes(q)).slice(0, 8);
   if (!matches.length) { el.style.display = 'none'; return; }
   el.innerHTML = matches.map(l =>
-    `<div class="lam-suggestion" onmousedown="selectLaminate(${i},'${l.name}')">${l.name}</div>`
+    `<div class="lam-suggestion" onmousedown="selectLaminate(${i},${jsArg(l.name)})">${l.name}</div>`
   ).join('');
   el.style.display = 'block';
 };
@@ -3337,7 +3400,7 @@ window.searchCustomers = (q) => {
   ).slice(0, 8);
 
   let html = matches.map(c => `
-    <div onclick="selectCustomer('${c.id}','${c.name}','${c.phone}')"
+    <div onclick="selectCustomer('${c.id}',${jsArg(c.name)},${jsArg(c.phone)})"
       style="padding:10px 14px;cursor:pointer;border-bottom:1px solid var(--border);font-size:13px;"
       onmouseover="this.style.background='var(--bg3)'" onmouseout="this.style.background=''">
       <div style="font-weight:500;color:var(--text);">${c.name}</div>
@@ -3432,13 +3495,7 @@ window.submitNewOrder = async () => {
   try {
     const fy = getFY();
     const metaRef = doc(db, 'tenants', currentTenantId, 'meta', 'orderCounter');
-    const metaSnap = await getDoc(metaRef);
-    let counter = 1;
-    if (metaSnap.exists() && metaSnap.data().fy === fy) {
-      counter = (metaSnap.data().count || 0) + 1;
-    }
-    await setDoc(metaRef, { count: counter, fy });
-    const orderId = `DP-${fy}-${String(counter).padStart(4,'0')}`;
+    const orderRef = doc(collection(db, 'tenants', currentTenantId, 'orders'));
     const source = document.getElementById('nof-source').value;
     const notes = document.getElementById('nof-notes').value.trim();
     const isHold = document.getElementById('nof-ishold').value === 'true';
@@ -3446,18 +3503,30 @@ window.submitNewOrder = async () => {
     const isProject = orderType === 'project';
     const finalStatus = isProject ? 'project' : (isHold ? 'hold' : 'new');
 
-    await addDoc(collection(db, 'tenants', currentTenantId, 'orders'), {
-      orderId, customer,
-      source: isProject ? 'Direct' : source,
-      orderType,
-      createdBy: currentProfile.name,
-      items: items.map(i=>i.type==='separator' ? { type:'separator', label:i.label } : { laminate:i.laminate.trim(), qty:Number(i.qty) }),
-      status: finalStatus,
-      ...(isHold && !isProject ? { heldAt: serverTimestamp(), heldBy: currentProfile.name } : {}),
-      rollsPacked: 0, vehicleNo: '',
-      notes: notes ? [notes] : [],
-      timeline: [{ action: isProject ? 'Project order created' : (isHold ? 'Order created on hold' : 'Order created'), by:currentProfile.name, time:new Date() }],
-      createdAt: serverTimestamp()
+    // Counter increment + order write in ONE transaction — two staff creating orders
+    // at the same moment can no longer receive the same order number.
+    const orderId = await runTransaction(db, async (tx) => {
+      const metaSnap = await tx.get(metaRef);
+      let counter = 1;
+      if (metaSnap.exists() && metaSnap.data().fy === fy) {
+        counter = (metaSnap.data().count || 0) + 1;
+      }
+      const orderId = `DP-${fy}-${String(counter).padStart(4,'0')}`;
+      tx.set(metaRef, { count: counter, fy });
+      tx.set(orderRef, {
+        orderId, customer,
+        source: isProject ? 'Direct' : source,
+        orderType,
+        createdBy: currentProfile.name,
+        items: items.map(i=>i.type==='separator' ? { type:'separator', label:i.label } : { laminate:i.laminate.trim(), qty:Number(i.qty) }),
+        status: finalStatus,
+        ...(isHold && !isProject ? { heldAt: serverTimestamp(), heldBy: currentProfile.name } : {}),
+        rollsPacked: 0, vehicleNo: '',
+        notes: notes ? [notes] : [],
+        timeline: [{ action: isProject ? 'Project order created' : (isHold ? 'Order created on hold' : 'Order created'), by:currentProfile.name, time:new Date() }],
+        createdAt: serverTimestamp()
+      });
+      return orderId;
     });
     // Save new laminate names silently in background
     items.forEach(i => saveLaminateIfNew(i.laminate));
@@ -3593,7 +3662,7 @@ window.openCustomerDetail = (id) => {
         <div style="font-size:13px;color:var(--text2);">${c.phone}</div>
       </div>
       ${currentProfile.role === 'admin' ? `
-        <button onclick="openEditCustomer('${c.id}','${c.name.replace(/'/g,"\'")}')"
+        <button onclick="openEditCustomer('${c.id}',${jsArg(c.name)})"
           style="padding:6px 12px;border:1.5px solid var(--border2);border-radius:var(--radius);
           background:var(--bg2);font-family:'DM Sans',sans-serif;font-size:12px;
           font-weight:500;color:var(--text);cursor:pointer;">
@@ -3620,7 +3689,7 @@ window.openEditCustomer = (id, currentName) => {
     <div id="editCustErr" class="err-msg"></div>
     <div class="form-group">
       <label class="form-label">Customer name</label>
-      <input class="form-input" id="edit-cust-name" value="${currentName}" placeholder="Business name"/>
+      <input class="form-input" id="edit-cust-name" value="${esc(currentName)}" placeholder="Business name"/>
     </div>
     <div class="action-row">
       <button class="btn-outline" onclick="closeForm()">Cancel</button>
@@ -3729,7 +3798,7 @@ window.openAddTenantUser = (tenantId, tenantName) => {
     </div>
     <div class="action-row">
       <button class="btn-outline" onclick="closeForm()">Cancel</button>
-      <button class="btn-accent" id="saveTUBtn" onclick="saveTenantUser('${tenantId}','${tenantName}')">Add User →</button>
+      <button class="btn-accent" id="saveTUBtn" onclick="saveTenantUser('${tenantId}',${jsArg(tenantName)})">Add User →</button>
     </div>`;
   document.getElementById('formModal').classList.add('open');
 };
@@ -3811,7 +3880,7 @@ window.confirmDeleteTenant = (tenantId, tenantName) => {
     <div class="form-group">
       <label class="form-label" style="color:var(--text);">Type <strong style="font-family:'DM Mono',monospace;color:var(--red);">${tenantName}</strong> to confirm</label>
       <input class="form-input" id="deleteConfirmInput" placeholder="Type business name exactly..."
-        oninput="checkDeleteConfirm('${tenantName}')"
+        oninput="checkDeleteConfirm(${jsArg(tenantName)})"
         style="border-color:var(--red-bg);"/>
     </div>
     <div id="deleteErr" class="err-msg"></div>
@@ -3820,7 +3889,7 @@ window.confirmDeleteTenant = (tenantId, tenantName) => {
       <button style="flex:2;padding:12px;background:var(--gray);border:none;border-radius:var(--radius);
         font-family:'DM Sans',sans-serif;font-size:13px;font-weight:500;color:white;cursor:not-allowed;
         transition:background 0.2s;" id="confirmDelBtn" disabled
-        onclick="deleteTenant('${tenantId}','${tenantName}')">
+        onclick="deleteTenant('${tenantId}',${jsArg(tenantName)})">
         Delete Tenant
       </button>
     </div>`;

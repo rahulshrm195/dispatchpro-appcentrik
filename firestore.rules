@@ -1,0 +1,165 @@
+rules_version = '2';
+
+// ─────────────────────────────────────────────────────────────────────────────
+// DispatchPro — Firestore security rules (DRAFT — test before deploying)
+//
+// Data model (from index.html):
+//   users/{uid}                       name, email, role, tenantId, tenantName, disabled
+//   tenants/{tenantId}                name, city, active
+//   tenants/{t}/orders/{id}
+//   tenants/{t}/customers/{id}
+//   tenants/{t}/laminates/{id}
+//   tenants/{t}/notes/{id}
+//   tenants/{t}/meta/orderCounter
+//
+// Roles: superadmin (AppCentrik), admin, office, manager (Godown Staff), floor (Godown Floor)
+//
+// What these rules enforce on the SERVER (the app's own checks are browser-only):
+//   • Users only ever see their own tenant's data.
+//   • Nobody can change their own role / tenantId (no self-promotion to admin or superadmin).
+//   • Deactivated users (disabled: true) are locked out of all tenant data.
+//   • Deactivated tenants (active: false) are locked out of all tenant data.
+//   • Each godown role can only make its own status changes
+//     (manager: new→accepted, ready→dispatched; floor: accepted→prep, prep→ready).
+//   • Orders cannot be deleted from the client.
+// ─────────────────────────────────────────────────────────────────────────────
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ── Helpers ──────────────────────────────────────────────────────────────
+    function signedIn() {
+      return request.auth != null;
+    }
+    function profilePath() {
+      return /databases/$(database)/documents/users/$(request.auth.uid);
+    }
+    function hasProfile() {
+      return signedIn() && exists(profilePath());
+    }
+    function me() {
+      return get(profilePath()).data;
+    }
+    function notDisabled() {
+      return me().get('disabled', false) != true;
+    }
+    function isSuper() {
+      return hasProfile() && me().role == 'superadmin' && notDisabled();
+    }
+    // A tenant counts as active unless its doc exists AND has active == false
+    // (a missing tenant doc must not lock that tenant's users out).
+    function tenantActive(t) {
+      return !exists(/databases/$(database)/documents/tenants/$(t))
+          || get(/databases/$(database)/documents/tenants/$(t)).data.get('active', true) != false;
+    }
+    // Active user of an active tenant t
+    function member(t) {
+      return hasProfile() && notDisabled() && me().tenantId == t && tenantActive(t);
+    }
+    function hasRole(t, roles) {
+      return member(t) && me().role in roles;
+    }
+    function isTenantAdmin() {
+      return hasProfile() && me().role == 'admin' && member(me().tenantId);
+    }
+    function changedOnly(keys) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
+    }
+    function statusMove(from, to) {
+      return resource.data.status == from && request.resource.data.status == to;
+    }
+
+    // ── Users ────────────────────────────────────────────────────────────────
+    match /users/{uid} {
+      // Own profile is always readable — the app needs it at login to show the
+      // "account deactivated" message, so this does NOT check disabled.
+      allow get: if signedIn() && request.auth.uid == uid;
+
+      // Admin lists / reads their own tenant's team; superadmin reads everyone.
+      allow read: if isSuper()
+                  || (isTenantAdmin() && resource.data.tenantId == me().tenantId);
+
+      // Admin adds team members to their own tenant only, never as superadmin.
+      allow create: if isSuper()
+                    || (isTenantAdmin()
+                        && request.resource.data.tenantId == me().tenantId
+                        && request.resource.data.role in ['admin', 'office', 'manager', 'floor']);
+
+      // Admin can rename / (de)activate users in their tenant. Cannot change
+      // role or tenantId, and cannot deactivate themselves.
+      allow update: if isSuper()
+                    || (isTenantAdmin()
+                        && resource.data.tenantId == me().tenantId
+                        && changedOnly(['name', 'disabled'])
+                        && (uid != request.auth.uid
+                            || !request.resource.data.diff(resource.data).affectedKeys().hasAny(['disabled'])));
+
+      allow delete: if isSuper();
+    }
+
+    // ── Tenants ──────────────────────────────────────────────────────────────
+    match /tenants/{t} {
+      // Members may read their own tenant doc even when it is inactive, so the
+      // app can show a "subscription inactive" message instead of failing.
+      allow get: if isSuper() || (hasProfile() && me().tenantId == t);
+      allow list, create, update, delete: if isSuper();
+
+      // ── Orders ─────────────────────────────────────────────────────────────
+      match /orders/{orderId} {
+        allow read: if member(t);
+
+        allow create: if hasRole(t, ['admin', 'office'])
+                      && request.resource.data.status in ['new', 'hold', 'project'];
+
+        // Office / admin: hold release, edit-on-hold, project dispatch, cancel.
+        // Manager / floor: only their own step in the pipeline, only their fields.
+        allow update: if hasRole(t, ['admin', 'office'])
+                      || (hasRole(t, ['manager'])
+                          && ((statusMove('new', 'accepted')
+                               && changedOnly(['status', 'acceptedAt', 'timeline']))
+                           || (statusMove('ready', 'dispatched')
+                               && changedOnly(['status', 'vehicleNo', 'dispatchedAt', 'timeline']))))
+                      || (hasRole(t, ['floor'])
+                          && ((statusMove('accepted', 'prep')
+                               && changedOnly(['status', 'prepAt', 'timeline']))
+                           || (statusMove('prep', 'ready')
+                               && changedOnly(['status', 'rollsPacked', 'readyAt', 'timeline']))));
+
+        allow delete: if false;
+      }
+
+      // ── Order number counter ───────────────────────────────────────────────
+      match /meta/{docId} {
+        allow read, write: if hasRole(t, ['admin', 'office']);
+      }
+
+      // ── Customers ──────────────────────────────────────────────────────────
+      match /customers/{customerId} {
+        allow read: if member(t);
+        allow create: if hasRole(t, ['admin', 'office']);
+        // Only the name can be edited — phone is locked to protect order history.
+        allow update: if hasRole(t, ['admin']) && changedOnly(['name']);
+        allow delete: if false;
+      }
+
+      // ── Laminate autocomplete library ──────────────────────────────────────
+      match /laminates/{lamId} {
+        allow read: if member(t);
+        allow create: if hasRole(t, ['admin', 'office']);
+        allow update, delete: if false;
+      }
+
+      // ── Notes ──────────────────────────────────────────────────────────────
+      match /notes/{noteId} {
+        allow read: if member(t);
+        allow create: if hasRole(t, ['admin', 'office'])
+                      && request.resource.data.createdByUid == request.auth.uid;
+        allow update: if hasRole(t, ['admin', 'office'])
+                      && resource.data.createdByUid == request.auth.uid
+                      && changedOnly(['text', 'priority', 'updatedAt']);
+        allow delete: if hasRole(t, ['admin', 'office'])
+                      && (resource.data.createdByUid == request.auth.uid || me().role == 'admin');
+      }
+    }
+  }
+}

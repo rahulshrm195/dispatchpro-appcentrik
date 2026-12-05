@@ -33,3 +33,19 @@ A mobile-first PWA for managing laminate orders from creation to dispatch.
 
 ## Domain
 Hosted at: dispatchpro.appcentrik.in (or per-client subdomains)
+
+## Firestore Security Rules
+`firestore.rules` holds the server-side access rules (tenant isolation, roles,
+deactivated users/tenants). The app's own role checks run in the browser only —
+these rules are what actually protect client data.
+
+Test before deploying (needs Node 18+ and Java 11+):
+```bash
+cd firestore-tests && npm install && npm test
+```
+
+Deploy (Firebase CLI, logged in to the `dispatchpro-appcentrik` project):
+```bash
+npx firebase-tools deploy --only firestore:rules --project dispatchpro-appcentrik
+```
+Firebase Console → Firestore → Rules keeps a history, so a deploy can be rolled back there.
