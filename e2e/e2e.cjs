@@ -490,36 +490,62 @@ async function signUp(email) {
   const lfRed = await lf.evaluate(() => document.getElementById('toast').classList.contains('error'));
   await env.withSecurityRulesDisabled(async (ctx) => { await updateDoc(doc(ctx.firestore(), 'users', uids.admin), { disabled: false }); });
   check('Reliability: failed load shows a red message with what to do', /reopen the app/.test(lft) && lfRed, lft);
-  // v1.3.39: compact New Order options
+  // v1.3.41: New Order chips (tap to switch), items fill the sheet, footer pinned to the bottom
   const nf = await newPage('neworder'); await login(nf, 'office'); await nf.waitForSelector('#tab-0', { timeout: 15000 });
-  await nf.evaluate(() => openNewOrder()); await nf.waitForSelector('#type-project');
-  // v1.3.40: the switches stay put when the Hold / Project notes appear (sheet top is fixed)
-  const yOf = () => nf.evaluate(() => ['type-regular', 'src-statusnew'].map(id => Math.round(document.getElementById(id).getBoundingClientRect().top)));
+  await nf.evaluate(() => openNewOrder()); await nf.waitForSelector('#ordertype-group');
+  const chipText = id => nf.textContent(id).then(t => t.trim());
+  // The chips stay put when the Hold / Project notes appear (sheet top is fixed, notes are in the footer)
+  const yOf = () => nf.evaluate(() => ['ordertype-group', 'hold-group'].map(id => Math.round(document.getElementById(id).getBoundingClientRect().top)));
   const steady = [];
   for (const h of [680, 860]) {
     await nf.setViewportSize({ width: 400, height: h }); await nf.waitForTimeout(300);
     const before = await yOf();
-    await nf.click('#src-statushold'); await nf.waitForTimeout(300); const onHold = await yOf();
-    await nf.click('#src-statusnew'); await nf.waitForTimeout(300); const back = await yOf();
-    await nf.click('#type-project'); await nf.waitForTimeout(300); const proj = (await yOf())[0];
-    await nf.click('#type-regular'); await nf.waitForTimeout(300);
+    await nf.click('#hold-group'); await nf.waitForTimeout(300); const onHold = await yOf();
+    await nf.click('#hold-group'); await nf.waitForTimeout(300); const back = await yOf();
+    await nf.click('#ordertype-group'); await nf.waitForTimeout(300); const proj = (await yOf())[0];
+    await nf.click('#ordertype-group'); await nf.waitForTimeout(300);
     steady.push(JSON.stringify(before) === JSON.stringify(onHold) && JSON.stringify(before) === JSON.stringify(back) && proj === before[0] ? 'ok' : `${h}: ${before}/${onHold}/${back}/${proj}`);
   }
-  check('v1.3.40: New Order switches stay in place when On Hold / Project notes appear', steady.every(x => x === 'ok'), steady.join(' '));
+  check('v1.3.40: New Order chips stay in place when Hold / Project notes appear', steady.every(x => x === 'ok'), steady.join(' '));
   await nf.setViewportSize({ width: 400, height: 860 });
-  await nf.click('#type-project');
-  const projHides = !(await nf.isVisible('#source-group')) && !(await nf.isVisible('#hold-group')) && await nf.isVisible('#nof-project-note');
-  await nf.click('#type-regular');
-  const regShows = await nf.isVisible('#source-group') && await nf.isVisible('#hold-group')
-    && await nf.evaluate(() => getComputedStyle(document.getElementById('hold-group')).display === 'flex');
-  await nf.click('#src-statushold');
-  const holdBtn = (await nf.textContent('#submitOrderBtn')).trim() === 'Save on Hold' && await nf.isVisible('#nof-hold-note');
-  check('v1.3.39: New Order Type/Source/Status switches show, hide and label correctly', projHides && regShows && holdBtn, JSON.stringify({ projHides, regShows, holdBtn }));
+  // Tap-to-switch behaviour
+  await nf.click('#ordertype-group');
+  const proj = await chipText('#chip-type') === 'Project' && await nf.evaluate(() => document.getElementById('ordertype-group').classList.contains('proj'))
+    && !(await nf.isVisible('#source-group')) && !(await nf.isVisible('#hold-group')) && await nf.isVisible('#nof-project-note');
+  await nf.click('#ordertype-group');
+  const reg = await chipText('#chip-type') === 'Regular' && await nf.isVisible('#source-group') && await nf.isVisible('#hold-group') && !(await nf.isVisible('#nof-project-note'));
+  await nf.click('#hold-group');
+  const hold = await chipText('#chip-hold') === 'Hold' && await nf.evaluate(() => document.getElementById('hold-group').classList.contains('hold'))
+    && (await nf.textContent('#submitOrderBtn')).trim() === 'Save on Hold' && await nf.isVisible('#nof-hold-note');
+  await nf.click('#ordertype-group'); // Project wins over Hold
+  const projOverHold = !(await nf.isVisible('#nof-hold-note')) && (await nf.textContent('#submitOrderBtn')).trim() === 'Create Order';
+  await nf.click('#ordertype-group');
+  await nf.click('#source-group');
+  const src = await chipText('#chip-source') === 'Call' && await nf.inputValue('#nof-source') === 'Call';
+  check('v1.3.41: New Order chips switch Type / Source / Status, colour Project and Hold, and set the footer', proj && reg && hold && projOverHold && src,
+    JSON.stringify({ proj, reg, hold, projOverHold, src }));
+  // Customer pick hides search and focuses the first laminate; × brings search back
   await nf.fill('#nof-search', 'Plain'); await nf.click('#nof-results >> text=Plain Co');
   const picked = !(await nf.isVisible('#nof-search')) && await nf.evaluate(() => document.activeElement?.id === 'item-lam-0');
   await nf.click('#nof-selected button');
   const cleared = await nf.isVisible('#nof-search');
   check('v1.3.39: picking a customer hides search and focuses the first laminate; × brings search back', picked && cleared, JSON.stringify({ picked, cleared }));
+  // Running count, and the footer stays on screen with a long list
+  await nf.fill('#nof-search', 'Plain'); await nf.click('#nof-results >> text=Plain Co');
+  await nf.fill('#item-lam-0', 'AHG 142'); await nf.fill('#item-qty-0', '12');
+  for (let k = 1; k < 9; k++) { await nf.click('text=+ Add laminate'); await nf.fill(`#item-lam-${k}`, 'LAM ' + k); await nf.fill(`#item-qty-${k}`, '2'); }
+  await nf.waitForFunction(() => document.getElementById('nof-items-count').textContent === '9 items · 28 sheets', null, { timeout: 5000 }).catch(() => {});
+  const count = (await nf.textContent('#nof-items-count')).trim();
+  const footOk = await nf.evaluate(() => { const b = document.getElementById('submitOrderBtn').getBoundingClientRect(); return b.bottom <= innerHeight && b.top > innerHeight - 140; });
+  check('v1.3.41: item count shows and Create Order stays pinned at the bottom with 9 items', count === '9 items · 28 sheets' && footOk, JSON.stringify({ count, footOk }));
+  // The chips still drive what gets saved: Hold + Call
+  if (await chipText('#chip-hold') !== 'Hold') await nf.click('#hold-group');
+  await nf.click('#submitOrderBtn');
+  const ht = await toast(nf, /saved on hold|Failed|Could not|wasn't|already/);
+  const heldId = (ht.match(/DP-\d{4}-\d{4}/) || [])[0];
+  let held = null;
+  await env.withSecurityRulesDisabled(async (ctx) => { const d = (await getDocs(collection(ctx.firestore(), 'tenants/acme/orders'))).docs.map(x => x.data()).find(o => o.orderId === heldId); held = d && { status: d.status, source: d.source, items: d.items.length }; });
+  check('v1.3.41: order saved from the chips has status hold and source Call', held && held.status === 'hold' && held.source === 'Call' && held.items === 9, ht + ' ' + JSON.stringify(held));
 
   // No other page hit a load error during the whole run (catches false alarms, e.g. on logout)
   const KINDS = /^(tenant-listener|orders-listener|move-to-history|history-load|done-listener|customers-load|laminates-load|users-load|notes-listener|laminate-save|customer-history):/;
