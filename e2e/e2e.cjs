@@ -490,6 +490,23 @@ async function signUp(email) {
   const lfRed = await lf.evaluate(() => document.getElementById('toast').classList.contains('error'));
   await env.withSecurityRulesDisabled(async (ctx) => { await updateDoc(doc(ctx.firestore(), 'users', uids.admin), { disabled: false }); });
   check('Reliability: failed load shows a red message with what to do', /reopen the app/.test(lft) && lfRed, lft);
+  // v1.3.39: compact New Order options
+  const nf = await newPage('neworder'); await login(nf, 'office'); await nf.waitForSelector('#tab-0', { timeout: 15000 });
+  await nf.evaluate(() => openNewOrder()); await nf.waitForSelector('#type-project');
+  await nf.click('#type-project');
+  const projHides = !(await nf.isVisible('#source-group')) && !(await nf.isVisible('#hold-group')) && await nf.isVisible('#nof-project-note');
+  await nf.click('#type-regular');
+  const regShows = await nf.isVisible('#source-group') && await nf.isVisible('#hold-group')
+    && await nf.evaluate(() => getComputedStyle(document.getElementById('hold-group')).display === 'flex');
+  await nf.click('#src-statushold');
+  const holdBtn = (await nf.textContent('#submitOrderBtn')).trim() === 'Save on Hold' && await nf.isVisible('#nof-hold-note');
+  check('v1.3.39: New Order Type/Source/Status switches show, hide and label correctly', projHides && regShows && holdBtn, JSON.stringify({ projHides, regShows, holdBtn }));
+  await nf.fill('#nof-search', 'Plain'); await nf.click('#nof-results >> text=Plain Co');
+  const picked = !(await nf.isVisible('#nof-search')) && await nf.evaluate(() => document.activeElement?.id === 'item-lam-0');
+  await nf.click('#nof-selected button');
+  const cleared = await nf.isVisible('#nof-search');
+  check('v1.3.39: picking a customer hides search and focuses the first laminate; × brings search back', picked && cleared, JSON.stringify({ picked, cleared }));
+
   // No other page hit a load error during the whole run (catches false alarms, e.g. on logout)
   const KINDS = /^(tenant-listener|orders-listener|move-to-history|history-load|done-listener|customers-load|laminates-load|users-load|notes-listener|laminate-save|customer-history):/;
   const falseAlarms = Object.entries(logs).filter(([l]) => l !== 'load-fail').flatMap(([l, ls]) => ls.filter(x => KINDS.test(x)).map(x => `[${l}] ${x}`));
