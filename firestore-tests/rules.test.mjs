@@ -244,3 +244,60 @@ test('superadmin manages tenants and users; tenant admin cannot', async () => {
   await assertFails(getDocs(collection(as('adminA'), 'tenants')));
   await assertFails(updateDoc(doc(as('adminA'), 'tenants/acme'), { active: true }));
 });
+
+// ── Device limits (v1.3.44) ───────────────────────────────────────────────────
+// Logins carry a deviceId claim stamped by the registerDevice function; the device
+// must be on the user's list in userDevices/{uid}.
+const asDevice = (uid, deviceId) => env.authenticatedContext(uid, { deviceId }).firestore();
+test('device lists: seeded', () => env.withSecurityRulesDisabled(async (ctx) => {
+  const db = ctx.firestore();
+  await setDoc(doc(db, 'userDevices/officeA'), { uid: 'officeA', tenantId: 'acme', devices: { 'dev-office-1': { label: 'Phone' } } });
+  await setDoc(doc(db, 'userDevices/adminB'), { uid: 'adminB', tenantId: 'beta', devices: {} });
+}));
+test('device: a listed device can read its business data', () =>
+  assertSucceeds(getDoc(doc(asDevice('officeA', 'dev-office-1'), 'tenants/acme/orders/o_new'))));
+test('device: a removed (unlisted) device can read nothing, not even its profile', async () => {
+  await assertFails(getDoc(doc(asDevice('officeA', 'dev-gone'), 'tenants/acme/orders/o_new')));
+  await assertFails(getDoc(doc(asDevice('officeA', 'dev-gone'), 'users/officeA')));
+});
+test('device: a stamp with no device list at all is refused', () =>
+  assertFails(getDoc(doc(asDevice('mgrA', 'dev-x'), 'tenants/acme/orders/o_new'))));
+test('device: a removed device can still read its own list (to show why it was logged out)', () =>
+  assertSucceeds(getDoc(doc(asDevice('officeA', 'dev-gone'), 'userDevices/officeA'))));
+test('device: staff cannot read another person\'s device list', () =>
+  assertFails(getDoc(doc(as('mgrA'), 'userDevices/officeA'))));
+test('device: admin lists own business device lists, not another business\'s', async () => {
+  await assertSucceeds(getDocs(query(collection(as('adminA'), 'userDevices'), where('tenantId', '==', 'acme'))));
+  await assertFails(getDocs(query(collection(as('adminA'), 'userDevices'), where('tenantId', '==', 'beta'))));
+});
+test('device: nobody writes device lists from the app (only the Cloud Function)', async () => {
+  await assertFails(setDoc(doc(as('officeA'), 'userDevices/officeA'), { uid: 'officeA', tenantId: 'acme', devices: { a: {}, b: {}, c: {} } }));
+  await assertFails(updateDoc(doc(as('adminA'), 'userDevices/officeA'), { devices: {} }));
+  await assertFails(setDoc(doc(as('super'), 'userDevices/officeA'), { devices: {} }));
+});
+test('device: admin cannot change device limits (tenant) or a person\'s own limit', async () => {
+  await assertFails(updateDoc(doc(as('adminA'), 'tenants/acme'), { deviceLimits: { admin: 50 } }));
+  await assertFails(updateDoc(doc(as('adminA'), 'users/officeA'), { deviceLimit: 50 }));
+  await assertSucceeds(updateDoc(doc(as('super'), 'users/spareA'), { deviceLimit: 3 }));
+});
+
+// Phase 2: strictDevices() returns true
+test('device (strict rules): unstamped logins get nothing; listed devices work', async () => {
+  const strictRules = readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8')
+    .replace(/function strictDevices\(\) \{\s*return false;/, 'function strictDevices() {\n      return true;');
+  if (!strictRules.includes('return true;')) throw new Error('strict switch not found');
+  const strict = await initializeTestEnvironment({ projectId: 'dispatchpro-rules-strict', firestore: { rules: strictRules } });
+  try {
+    await strict.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'tenants/acme'), { name: 'Acme', active: true });
+      await setDoc(doc(db, 'users/officeA'), { name: 'o', email: 'o@x.test', role: 'office', tenantId: 'acme' });
+      await setDoc(doc(db, 'tenants/acme/orders/o1'), { status: 'new' });
+      await setDoc(doc(db, 'userDevices/officeA'), { uid: 'officeA', tenantId: 'acme', devices: { 'dev-1': { label: 'Phone' } } });
+    });
+    await assertFails(getDoc(doc(strict.authenticatedContext('officeA').firestore(), 'tenants/acme/orders/o1')));
+    await assertFails(getDoc(doc(strict.authenticatedContext('officeA').firestore(), 'users/officeA')));
+    await assertSucceeds(getDoc(doc(strict.authenticatedContext('officeA', { deviceId: 'dev-1' }).firestore(), 'tenants/acme/orders/o1')));
+    await assertFails(getDoc(doc(strict.authenticatedContext('officeA', { deviceId: 'dev-2' }).firestore(), 'tenants/acme/orders/o1')));
+  } finally { await strict.cleanup(); }
+});

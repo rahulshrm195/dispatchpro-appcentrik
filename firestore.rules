@@ -36,8 +36,21 @@ service cloud.firestore {
     function profilePath() {
       return /databases/$(database)/documents/users/$(request.auth.uid);
     }
+    // Device limits: every login carries a device ID stamped by the registerDevice Cloud
+    // Function, and that device must still be on the user's list in userDevices/{uid}.
+    // Phase 1 (false): logins without a stamp still work while every phone updates.
+    // Phase 2 (true): a login without a stamp gets nothing. See functions/README.md.
+    function strictDevices() {
+      return false;
+    }
+    function deviceOk() {
+      let d = request.auth.token.get('deviceId', null);
+      let list = /databases/$(database)/documents/userDevices/$(request.auth.uid);
+      return (d == null && !strictDevices())
+          || (d != null && exists(list) && d in get(list).data.get('devices', {}));
+    }
     function hasProfile() {
-      return signedIn() && exists(profilePath());
+      return signedIn() && deviceOk() && exists(profilePath());
     }
     function me() {
       return get(profilePath()).data;
@@ -108,7 +121,7 @@ service cloud.firestore {
     match /users/{uid} {
       // Own profile is always readable — the app needs it at login to show the
       // "account deactivated" message, so this does NOT check disabled.
-      allow get: if signedIn() && request.auth.uid == uid;
+      allow get: if signedIn() && deviceOk() && request.auth.uid == uid;
 
       // Admin lists / reads their own tenant's team; superadmin reads everyone.
       allow read: if isSuper()
@@ -133,6 +146,16 @@ service cloud.firestore {
                             || !request.resource.data.diff(resource.data).affectedKeys().hasAny(['disabled'])));
 
       allow delete: if isSuper();
+    }
+
+    // ── Device lists (written only by the registerDevice / removeDevice functions) ──
+    match /userDevices/{uid} {
+      // Own list is readable even from a device that was removed, so that device
+      // can see it has been logged out and show why.
+      allow get: if signedIn() && request.auth.uid == uid;
+      allow read: if isSuper()
+                  || (isTenantAdmin() && resource.data.tenantId == me().tenantId);
+      allow write: if false;
     }
 
     // ── Error reports from phones (Super Admin → Errors) ─────────────────────

@@ -37,6 +37,8 @@ const PROJECT = 'dispatchpro-appcentrik', APP = 'http://127.0.0.1:5173/';
   await ctx.route(/^http:\/\/127\.0\.0\.1:5173\/(index\.html)?(\?.*)?$/, async r => { const res = await r.fetch(); let body = await res.text();
     body = body.replace("connect-src 'self'", "connect-src 'self' http://127.0.0.1:9099 http://127.0.0.1:8080 ws://127.0.0.1:8080"); r.fulfill({ response: res, body }); });
   await ctx.route(/fonts\.(googleapis|gstatic)\.com/, r => r.abort());
+  await ctx.route(/^https:\/\/asia-south1-dispatchpro-appcentrik\.cloudfunctions\.net\//, async r =>
+    r.fulfill({ response: await r.fetch({ url: r.request().url().replace(/^https:\/\/[^/]+/, 'http://127.0.0.1:5001/dispatchpro-appcentrik/asia-south1') }) }));
   const page = await ctx.newPage();
   const logs = []; page.on('console', m => logs.push(m.text()));
   await page.goto(APP);

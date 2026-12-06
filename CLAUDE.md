@@ -28,6 +28,15 @@ every merge to `main` goes straight to production.
 - Any app change that writes new fields or collections must be checked against
   the rules (manager/floor updates are restricted to specific fields).
 
+## Cloud Functions (device limits)
+- `functions/` holds `registerDevice` / `removeDevice` (asia-south1). Every login is
+  stamped with a device ID and the rules check it (`deviceOk()`). See `functions/README.md`
+  for the owner's deploy steps, the IAM role it needs and the phase 1 → phase 2 switch.
+- The owner deploys functions from the Mac:
+  `npx firebase-tools deploy --only functions --project dispatchpro-appcentrik`.
+- Rules note: don't use `? :` on values that may be null in rules; write
+  `(a && b) || (!a && c)`. A ternary let unstamped logins through in the emulator.
+
 ## Testing app changes
 - Browser tests: `e2e/` (see `e2e/README.md`). Real `index.html` in Chromium
   against the Auth and Firestore emulators with the rules and CSP enforced. Run

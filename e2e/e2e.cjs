@@ -1,9 +1,9 @@
-// End-to-end: real index.html in Chromium, against Auth + Firestore emulators with firestore.rules enforced.
+// End-to-end: real index.html in Chromium, against the Auth, Firestore and Functions emulators with firestore.rules enforced.
 const { chromium } = require('playwright');
 const fs = require('fs');
 const path = require('path');
 const { initializeTestEnvironment } = require('@firebase/rules-unit-testing');
-const { doc, setDoc, updateDoc, getDocs, collection, Timestamp } = require('firebase/firestore');
+const { doc, setDoc, getDoc, updateDoc, getDocs, collection, Timestamp } = require('firebase/firestore');
 
 const PROJECT = 'dispatchpro-appcentrik';
 const APP = 'http://127.0.0.1:5173/';
@@ -33,6 +33,8 @@ async function signUp(email) {
     dsouza: ['dsouza@acme.test', 'office', 'acme', "Dev D'Souza"],
     beta: ['admin@beta.test', 'admin', 'beta', 'Beta Admin'],
     sup: ['super@appcentrik.test', 'superadmin', '', 'AppCentrik'],
+    lim: ['lim@acme.test', 'office', 'acme', 'Lata Limit'],   // device limit tests (own limit 2)
+    lim2: ['lim2@acme.test', 'office', 'acme', 'Lalit Limit'], // function-level tests (own limit 1)
   };
   const uids = {};
   for (const [k, [email]] of Object.entries(people)) uids[k] = await signUp(email);
@@ -44,10 +46,12 @@ async function signUp(email) {
   const noXss = async (page) => page.evaluate(() => window.__xss === undefined && document.querySelectorAll('img[src="x"], svg[onload]').length === 0 ? true : String(window.__xss));
   await env.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore();
-    await setDoc(doc(db, 'tenants/acme'), { name: 'Acme Laminates', active: true });
+    // High limits so the many fresh logins in this suite never hit the device limit
+    await setDoc(doc(db, 'tenants/acme'), { name: 'Acme Laminates', active: true, deviceLimits: { admin: 50, office: 50, manager: 50, floor: 50 } });
     await setDoc(doc(db, 'tenants/beta'), { name: 'Beta Laminates', active: false });
     for (const [k, [email, role, tenantId, name]] of Object.entries(people))
-      await setDoc(doc(db, 'users', uids[k]), { name, email, role, tenantId, tenantName: tenantId === 'acme' ? 'Acme Laminates' : 'Beta Laminates' });
+      await setDoc(doc(db, 'users', uids[k]), { name, email, role, tenantId, tenantName: tenantId === 'acme' ? 'Acme Laminates' : 'Beta Laminates',
+        ...(k === 'lim' ? { deviceLimit: 2 } : k === 'lim2' ? { deviceLimit: 1 } : {}) });
     await setDoc(doc(db, 'tenants/acme/customers/c1'), { name: "Sharma's Interiors", phone: '9876543210' });
     await setDoc(doc(db, 'tenants/acme/customers/c2'), { name: 'Plain Co', phone: '9123456780' });
     await setDoc(doc(db, 'tenants/acme/laminates/l1'), { name: "O'BRIEN OAK" });
@@ -86,10 +90,16 @@ async function signUp(email) {
     await ctx.route(/^http:\/\/127\.0\.0\.1:5173\/(index\.html)?(\?.*)?$/, async r => {
       const res = await r.fetch(); let body = await res.text();
       body = body.replace("connect-src 'self'", "connect-src 'self' http://127.0.0.1:9099 http://127.0.0.1:8080 ws://127.0.0.1:8080");
+      if (!body.includes("connect-src 'self' http://127.0.0.1:9099 http://127.0.0.1:8080 ws://127.0.0.1:8080 https://asia-south1-dispatchpro-appcentrik.cloudfunctions.net")) throw new Error('functions host missing from CSP');
       if (!body.includes('127.0.0.1:9099')) throw new Error('CSP rewrite failed');
       r.fulfill({ response: res, body });
     });
     await ctx.route(/fonts\.(googleapis|gstatic)\.com/, r => r.abort());
+    // Cloud Functions → the Functions emulator
+    await ctx.route(/^https:\/\/asia-south1-dispatchpro-appcentrik\.cloudfunctions\.net\//, async r => {
+      const url = r.request().url().replace(/^https:\/\/[^/]+/, `http://127.0.0.1:5001/${PROJECT}/asia-south1`);
+      r.fulfill({ response: await r.fetch({ url }) });
+    });
     const page = await ctx.newPage();
     page.on('pageerror', e => errors.push(`[${label}] pageerror: ${e.message}`));
     logs[label] = [];
@@ -104,7 +114,10 @@ async function signUp(email) {
     await page.fill('#loginPass', 'secret123');
     await page.click('#loginBtn');
   }
-  const toast = async (page, re) => { await page.waitForFunction(r => new RegExp(r).test(document.getElementById('toast').textContent), re.source, { timeout: 15000 }); return page.textContent('#toast'); };
+  const toast = async (page, re) => {
+    try { await page.waitForFunction(r => new RegExp(r).test(document.getElementById('toast').textContent), re.source, { timeout: 15000 }); }
+    catch(e) { throw new Error(`No toast matching ${re}; toast shows "${await page.textContent('#toast')}"`); }
+    return page.textContent('#toast'); };
   async function fillOrder(page, custSearch, custText, items) {
     await page.click('#fabBtn');
     const hit = page.locator('#nof-results > div', { hasText: custText }).first();
@@ -618,8 +631,110 @@ async function signUp(email) {
   const loggedOut = await ra.evaluate(() => document.getElementById('loginScreen').classList.contains('active') && !document.getElementById('appScreen').classList.contains('active'));
   check('v1.3.43: Log out asks Yes / No; No keeps you logged in, Yes logs out', askText === 'Log out of DispatchPro?' && !afterNo.open && afterNo.app && loggedOut, JSON.stringify({ askText, ...afterNo, loggedOut }));
 
+  // ── v1.3.44 Device limits ─────────────────────────────────────────────────
+  const devList = async (who) => { let d = {}; await env.withSecurityRulesDisabled(async ctx => {
+    const s = await getDoc(doc(ctx.firestore(), 'userDevices', uids[who])); d = s.exists() ? s.data().devices || {} : {}; }); return d; };
+  const devId = (pg) => pg.evaluate(() => localStorage.getItem('dp_device_id'));
+  const inApp = (pg) => pg.evaluate(() => document.getElementById('appScreen').classList.contains('active'));
+  const loginErr = async (pg) => { await pg.waitForSelector('#loginScreen.active', { timeout: 20000 }).catch(() => {}); await pg.waitForTimeout(900); return (await pg.textContent('#loginErr')).trim(); };
+  const REMOVED = 'This login was used on another device, so this device was logged out.';
+  const dA = await newPage('dev-A'); await login(dA, 'lim'); await dA.waitForSelector('#tab-0', { timeout: 20000 });
+  const dB = await newPage('dev-B'); await login(dB, 'lim'); await dB.waitForSelector('#tab-0', { timeout: 20000 });
+  const [idA, idB] = [await devId(dA), await devId(dB)];
+  let dl = await devList('lim');
+  check('v1.3.44: two devices log in on a 2-device login and both are on its list', Object.keys(dl).length === 2 && !!dl[idA] && !!dl[idB] && /^Linux PC · Chrome$/.test(dl[idA].label), JSON.stringify(Object.values(dl).map(d => d.label)));
+  // Third device: picker with the oldest preselected; Cancel changes nothing
+  const dC = await newPage('dev-C'); await login(dC, 'lim');
+  await dC.waitForSelector('#devPick', { timeout: 20000 });
+  const pk = await dC.evaluate(() => ({ title: document.querySelector('#formContent .modal-title').textContent, rows: document.querySelectorAll('#devPick .dev-row').length,
+    checked: document.querySelector('#devPick input:checked')?.value, type: document.querySelector('#devPick input').type, app: document.getElementById('appScreen').classList.contains('active') }));
+  check('v1.3.44: a 3rd device gets "This login can be used on 2 devices" with the oldest device selected', pk.title === 'This login can be used on 2 devices' && pk.rows === 2 && pk.checked === idA && pk.type === 'radio' && !pk.app, JSON.stringify(pk));
+  await dC.click('#formContent >> text=Cancel'); await dC.waitForTimeout(1000);
+  const afterCancel = await dC.evaluate(() => ({ login: document.getElementById('loginScreen').classList.contains('active'), sheet: document.getElementById('formModal').classList.contains('open'), btn: document.getElementById('loginBtn').textContent.trim() }));
+  dl = await devList('lim');
+  check('v1.3.44: Cancel returns to the login screen and logs nobody out', afterCancel.login && !afterCancel.sheet && afterCancel.btn === 'Sign In' && Object.keys(dl).length === 2 && await inApp(dA) && await inApp(dB), JSON.stringify(afterCancel));
+  // Continue: C gets in, A (the oldest) is logged out within seconds with the reason shown
+  await dC.click('#loginBtn'); await dC.waitForSelector('#devPick', { timeout: 20000 });
+  await dC.click('#devPickBtn'); await dC.waitForSelector('#tab-0', { timeout: 20000 });
+  const idC = await devId(dC);
+  const aMsg = await loginErr(dA);
+  dl = await devList('lim');
+  check('v1.3.44: Continue logs in the new device and logs the old one out with the reason', await inApp(dC) && !(await inApp(dA)) && aMsg === REMOVED && Object.keys(dl).sort().join() === [idB, idC].sort().join(), JSON.stringify({ aMsg, list: Object.keys(dl).length }));
+  // Logging back in on A needs the picker again (the limit still holds)
+  await login(dA, 'lim'); await dA.waitForSelector('#devPick', { timeout: 20000 });
+  check('v1.3.44: the logged-out device must go through the limit again to get back in', !(await inApp(dA)));
+  await dA.click('#formContent >> text=Cancel'); await dA.waitForTimeout(500);
+  // Admin, Team tab: count and Remove
+  const dAdm = await newPage('dev-admin'); await login(dAdm, 'admin'); await dAdm.waitForSelector('#tab-0', { timeout: 20000 });
+  const teamTab = await dAdm.evaluate(() => window._tabs.findIndex(t => t.label === 'Team'));
+  await dAdm.evaluate(i => switchTab(i), teamTab);
+  const limCard = dAdm.locator('.user-card', { hasText: 'Lata Limit' });
+  await limCard.locator('.dev-link').waitFor({ timeout: 15000 });
+  const countTxt = (await limCard.locator('.dev-link').textContent()).trim();
+  await limCard.locator('.dev-link').click();
+  const sheetRows = await dAdm.locator('#detailContent .dev-row').count();
+  await dAdm.locator('#detailContent .dev-row').filter({ has: dAdm.locator('small') }).last().locator('.dev-remove').click(); // B was used longest ago → listed last
+  await dAdm.waitForTimeout(1500);
+  const bMsg = await loginErr(dB);
+  dl = await devList('lim');
+  const countAfter = (await limCard.locator('.dev-link').textContent()).trim();
+  check('v1.3.44: Team tab shows "2 of 2 devices"; Remove logs that phone out', countTxt === '2 of 2 devices' && sheetRows === 2 && bMsg === REMOVED && Object.keys(dl).join() === idC && countAfter === '1 of 2 devices', JSON.stringify({ countTxt, sheetRows, bMsg, countAfter }));
+  // Manual log out frees the slot
+  await dC.click('#tbLogout'); await dC.click('#formContent >> text=Yes, log out');
+  await dC.waitForSelector('#loginScreen.active', { timeout: 15000 }).catch(() => {});
+  await dC.waitForTimeout(800);
+  dl = await devList('lim');
+  check('v1.3.44: Log out frees the device\'s slot and shows no "logged out elsewhere" message', Object.keys(dl).length === 0 && (await dC.textContent('#loginErr')).trim() === '', JSON.stringify(Object.keys(dl)));
+  // Super Admin: business limits and a person's own limit; lowering a limit asks for 2 removals
+  const dD = await newPage('dev-D'); await login(dD, 'lim'); await dD.waitForSelector('#tab-0', { timeout: 20000 });
+  const dE = await newPage('dev-E'); await login(dE, 'lim'); await dE.waitForSelector('#tab-0', { timeout: 20000 });
+  const dS = await newPage('dev-super'); await login(dS, 'sup'); await dS.waitForSelector('#tab-0', { timeout: 20000 });
+  const acmeCard = dS.locator('.tenant-card', { hasText: 'Acme Laminates' });
+  await acmeCard.locator('.dev-limits').waitFor({ timeout: 15000 });
+  const limitsTxt = (await acmeCard.locator('.dev-limits').textContent()).replace(/\s+/g, ' ').trim();
+  await acmeCard.locator('.dev-limits button').click();
+  await dS.fill('#dl-floor', '3'); await dS.click('#formContent >> text=Save');
+  await toast(dS, /Device limits saved/);
+  let acmeLimits; await env.withSecurityRulesDisabled(async ctx => { acmeLimits = (await getDoc(doc(ctx.firestore(), 'tenants/acme'))).data().deviceLimits; });
+  check('v1.3.44: Super Admin sees and edits a business\'s device limits', /Admin 50 · Office 50 · Godown Staff 50 · Floor 50/.test(limitsTxt) && acmeLimits.floor === 3 && acmeLimits.admin === 50, limitsTxt + ' ' + JSON.stringify(acmeLimits));
+  await acmeCard.getByText('Users', { exact: true }).click();
+  const supLim = dS.locator('#detailContent .user-card', { hasText: 'Lata Limit' });
+  await supLim.locator('.dev-link').waitFor({ timeout: 15000 });
+  const supCount = (await supLim.locator('.dev-link').textContent()).trim();
+  await supLim.locator('.dev-link').click();
+  await dS.fill('#dev-user-limit', '1'); await dS.click('#detailContent >> text=Save limit');
+  await toast(dS, /Limit set to 1 device/);
+  const dF = await newPage('dev-F'); await login(dF, 'lim'); await dF.waitForSelector('#devPick', { timeout: 20000 });
+  const pk2 = await dF.evaluate(() => ({ intro: document.querySelector('#formContent .dev-intro').textContent, checked: document.querySelectorAll('#devPick input:checked').length, type: document.querySelector('#devPick input').type, title: document.querySelector('#formContent .modal-title').textContent }));
+  await dF.click('#devPickBtn'); await dF.waitForSelector('#tab-0', { timeout: 20000 });
+  const [dMsg, eMsg] = [await loginErr(dD), await loginErr(dE)];
+  dl = await devList('lim');
+  check('v1.3.44: per-person limit lowered to 1: a new device must log out both others', supCount === '2 of 2 devices' && pk2.title === 'This login can be used on 1 device' && /Choose 2 to log out/.test(pk2.intro) && pk2.checked === 2 && pk2.type === 'checkbox' && dMsg === REMOVED && eMsg === REMOVED && Object.keys(dl).join() === await devId(dF), JSON.stringify({ supCount, ...pk2, dMsg, eMsg }));
+  // Server-side guarantees, called directly like a script would
+  const FN = `http://127.0.0.1:5001/${PROJECT}/asia-south1`;
+  const idTok = async (email) => (await (await fetch(`http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=fake`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password: 'secret123', returnSecureToken: true }) })).json()).idToken;
+  const fn = async (name, tok, data) => (await (await fetch(`${FN}/${name}`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + tok }, body: JSON.stringify({ data }) })).json());
+  const t2 = await idTok('lim2@acme.test');
+  const both = await Promise.all(['race-device-0001-aaaa', 'race-device-0002-bbbb'].map(id => fn('registerDevice', t2, { deviceId: id, label: 'Script' })));
+  const winner = both.find(r => r.result?.status === 'ok'), raceLoser = both.find(r => r.result?.status === 'full');
+  check('v1.3.44: two devices registering at the same moment for the last slot: exactly one gets in', !!winner && !!raceLoser, JSON.stringify(both.map(r => r.result?.status || r.error?.message)));
+  const stamped = (await (await fetch(`http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken?key=fake`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: winner.result.token, returnSecureToken: true }) })).json()).idToken;
+  const fsGet = async (tok) => (await fetch(`http://127.0.0.1:8080/v1/projects/${PROJECT}/databases/(default)/documents/tenants/acme/orders/yHold`, { headers: { authorization: 'Bearer ' + tok } })).status;
+  const winnerId = Object.keys(await devList('lim2'))[0];
+  const readListed = await fsGet(stamped);
+  await fn('removeDevice', t2, { uid: uids.lim2, deviceId: winnerId });
+  const readRemoved = await fsGet(stamped);
+  const reReg = await fn('registerDevice', stamped, { deviceId: winnerId, label: 'Script' });
+  const spoof = await fn('removeDevice', t2, { uid: uids.lim, deviceId: await devId(dF) });
+  const otherAdmin = await fn('removeDevice', await idTok('office@acme.test'), { uid: uids.lim, deviceId: await devId(dF) });
+  check('v1.3.44: a removed device is refused by Firestore and can\'t re-register without the password; staff can\'t remove others\' devices',
+    readListed === 200 && readRemoved === 403 && reReg.error?.message === 'device-removed' && spoof.error?.status === 'PERMISSION_DENIED' && otherAdmin.error?.status === 'PERMISSION_DENIED',
+    JSON.stringify({ readListed, readRemoved, reReg: reReg.error?.message, spoof: spoof.error?.status, otherAdmin: otherAdmin.error?.status }));
+  let devErrs = []; await env.withSecurityRulesDisabled(async ctx => { devErrs = (await getDocs(collection(ctx.firestore(), 'errorLogs'))).docs.map(d => d.data()).filter(e => e.kind === 'device-register').map(e => e.message); });
+  check('v1.3.44: every device registration in the run reached the server (no fallbacks logged)', devErrs.length === 0, devErrs.slice(0, 3).join(' | '));
+
   // No other page hit a load error during the whole run (catches false alarms, e.g. on logout)
-  const KINDS = /^(tenant-listener|orders-listener|move-to-history|history-load|done-listener|customers-load|laminates-load|users-load|notes-listener|laminate-save|customer-history):/;
+  const KINDS = /^(tenant-listener|orders-listener|move-to-history|history-load|done-listener|customers-load|laminates-load|users-load|notes-listener|laminate-save|customer-history|devices-load):/;
   const falseAlarms = Object.entries(logs).filter(([l]) => l !== 'load-fail').flatMap(([l, ls]) => ls.filter(x => KINDS.test(x)).map(x => `[${l}] ${x}`));
   check('Reliability: no load errors reported during normal use', falseAlarms.length === 0, falseAlarms.slice(0, 5).join(' | '));
   console.log(`\n${results.filter(r => r.ok).length}/${results.length} passed (incl. backlog round)`);

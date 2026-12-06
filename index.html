@@ -5,7 +5,7 @@
 <!-- Security: browsers may only load code from this site and Google/Firebase, and may only
      send data to Firebase. Blocks injected scripts from calling home. (GitHub Pages can't
      set HTTP headers, so this is the meta-tag form.) -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://www.google.com/recaptcha/; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com; frame-src https://dispatchpro-appcentrik.firebaseapp.com https://www.google.com/recaptcha/; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"/>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://www.google.com/recaptcha/; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://asia-south1-dispatchpro-appcentrik.cloudfunctions.net https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com; frame-src https://dispatchpro-appcentrik.firebaseapp.com https://www.google.com/recaptcha/; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"/>
 <meta name="referrer" content="strict-origin-when-cross-origin"/>
 <script>
   // Clickjacking guard: refuse to run inside another site's frame
@@ -260,6 +260,17 @@ mark{background:#fef08a;color:inherit;border-radius:2px;}
 .user-avatar{width:36px;height:36px;border-radius:50%;background:var(--accent);color:white;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600;flex-shrink:0;}
 .user-name{font-size:13px;font-weight:500;color:var(--text);}
 .user-meta{font-size:11px;color:var(--text2);}
+.dev-link{margin-top:3px;padding:0;border:none;background:none;font-family:'DM Sans',sans-serif;font-size:11px;font-weight:500;color:var(--blue);cursor:pointer;text-decoration:underline;text-underline-offset:2px;}
+.dev-intro{font-size:13px;color:var(--text2);line-height:1.45;margin:-6px 0 14px;}
+.dev-row{display:flex;align-items:center;gap:12px;padding:11px 0;border-top:1px solid var(--border);font-size:14px;cursor:pointer;}
+.dev-row span{flex:1;min-width:0;}
+.dev-row b{font-weight:500;}
+.dev-row small{display:block;font-size:12px;color:var(--text2);margin-top:1px;}
+.dev-row em{font-style:normal;font-size:10px;font-weight:600;color:var(--green);background:var(--green-bg);padding:1px 7px;border-radius:10px;margin-left:4px;}
+.dev-row input{width:18px;height:18px;accent-color:var(--accent);flex-shrink:0;}
+.dev-remove{padding:6px 12px;border-radius:20px;border:1px solid #fecaca;background:var(--red-bg);color:var(--red);font-family:'DM Sans',sans-serif;font-size:12px;font-weight:500;cursor:pointer;}
+.dev-limits{margin-top:10px;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;background:var(--bg3);border-radius:var(--radius);}
+.dev-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 10px;}
 .role-pill{font-size:10px;padding:2px 8px;border-radius:20px;font-weight:500;}
 .role-office{background:var(--blue-bg);color:var(--blue);}
 .role-manager{background:var(--amber-bg);color:var(--amber);}
@@ -442,11 +453,11 @@ transition:transform 0.15s;}
 
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
-import { getAuth, signInWithEmailAndPassword, signOut, createUserWithEmailAndPassword, onAuthStateChanged, sendPasswordResetEmail }
+import { getAuth, signInWithEmailAndPassword, signInWithCustomToken, signOut, createUserWithEmailAndPassword, onAuthStateChanged, sendPasswordResetEmail }
   from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
   terminate, clearIndexedDbPersistence, doc, getDoc, setDoc, addDoc, updateDoc, deleteDoc,
-  collection, query, where, orderBy, onSnapshot, getDocs, increment, serverTimestamp, writeBatch, runTransaction, limit }
+  collection, query, where, orderBy, onSnapshot, getDocs, increment, serverTimestamp, writeBatch, runTransaction, limit, deleteField }
   from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 
 // ─── FIREBASE INIT ────────────────────────────────────────────────────────────
@@ -491,9 +502,21 @@ const app2 = initializeApp({
 const auth2 = getAuth(app2);
 
 // ─── VERSION ─────────────────────────────────────────────────────────────────
-const APP_VERSION = 'v1.3.43';
+const APP_VERSION = 'v1.3.44';
 const APP_BUILD   = '6 Dec 2026';
 const CHANGELOG = [
+  {
+    version: 'v1.3.44',
+    date: '6 Dec 2026',
+    tag: 'Security',
+    changes: [
+      'Device limits: each login works on a set number of devices (starting at Admin 2, Office 2, Godown Staff 4, Floor 2)',
+      'A new device beyond the limit asks which device to log out; that device is logged out within seconds',
+      'Admins see each person\'s devices in the Team tab and can remove a lost or replaced phone',
+      'Super Admin sets the limits per business, and a person\'s own limit under Users',
+      'Enforced by Firestore itself, so the limit holds even outside the app'
+    ]
+  },
   {
     version: 'v1.3.43',
     date: '6 Dec 2026',
@@ -1449,44 +1472,271 @@ function updateTopBadge() {
 }
 
 // ─── AUTH ─────────────────────────────────────────────────────────────────────
-onAuthStateChanged(auth, async (user) => {
-  if (user) {
-    currentUser = user;
-    const snap = await getDoc(doc(db, 'users', user.uid));
-    if (!snap.exists()) { await signOut(auth); showLogin(); return; }
-    currentProfile = snap.data();
-    // Block disabled users immediately
-    if (currentProfile.disabled === true) {
-      await signOut(auth);
-      hideLoading();
-      showLogin();
-      setTimeout(() => showErr('loginErr', 'Your account has been deactivated. Ask your admin to turn it back on.'), 400);
-      return;
-    }
-    // Block users of a deactivated tenant (business account switched off by AppCentrik)
-    if (currentProfile.tenantId) {
-      try {
-        const tSnap = await getDoc(doc(db, 'tenants', currentProfile.tenantId));
-        if (tSnap.exists() && tSnap.data().active === false) {
-          await signOut(auth);
-          hideLoading();
-          showLogin();
-          setTimeout(() => showErr('loginErr', 'This business is inactive. Contact AppCentrik to reactivate it.'), 400);
-          return;
-        }
-      } catch(e) {
-        // Could not read tenant — continue; server-side rules still enforce access
-      }
-    }
-    currentTenantId = currentProfile.tenantId || null;
-    hideLoading();
-    showApp();
-  } else {
-    currentUser = null; currentProfile = null; currentTenantId = null;
-    hideLoading();
-    showLogin();
+onAuthStateChanged(auth, user => user ? startSession(user) : endSession());
+
+function endSession() {
+  sessionRun++;
+  currentUser = null; currentProfile = null; currentTenantId = null; deviceStamped = false;
+  hideLoading();
+  showLogin();
+}
+
+const REMOVED_MSG = 'This login was used on another device, so this device was logged out.';
+let sessionRun = 0; // a newer run (e.g. after the device stamp sign-in) replaces an older one
+async function startSession(user) {
+  const run = ++sessionRun;
+  currentUser = user;
+  if (!(await ensureDeviceStamp(user)) || run !== sessionRun) return;
+  currentUser = auth.currentUser;
+  let snap;
+  try {
+    snap = await getDoc(doc(db, 'users', user.uid));
+  } catch(e) {
+    // Under strict device rules an unstamped or removed device can't read anything
+    return stopLogin(deviceStamped && e.code === 'permission-denied' ? REMOVED_MSG
+      : "Couldn't connect to DispatchPro. Check your internet and log in again.");
   }
-});
+  if (run !== sessionRun) return;
+  if (!snap.exists()) { await signOut(auth); showLogin(); return; }
+  currentProfile = snap.data();
+  if (pendingDeviceError) { logError('device-register', pendingDeviceError); pendingDeviceError = null; }
+  // Block disabled users immediately
+  if (currentProfile.disabled === true) return stopLogin('Your account has been deactivated. Ask your admin to turn it back on.');
+  // Block users of a deactivated tenant (business account switched off by AppCentrik)
+  if (currentProfile.tenantId) {
+    try {
+      const tSnap = await getDoc(doc(db, 'tenants', currentProfile.tenantId));
+      if (tSnap.exists() && tSnap.data().active === false) return stopLogin('This business is inactive. Contact AppCentrik to reactivate it.');
+    } catch(e) {
+      // Could not read tenant — continue; server-side rules still enforce access
+    }
+  }
+  if (run !== sessionRun) return;
+  currentTenantId = currentProfile.tenantId || null;
+  hideLoading();
+  showApp();
+  watchMyDevice();
+}
+
+async function stopLogin(msg) {
+  await signOut(auth);
+  hideLoading();
+  showLogin();
+  resetLoginBtn();
+  setTimeout(() => showErr('loginErr', msg), 400);
+  return false;
+}
+function resetLoginBtn() {
+  const btn = document.getElementById('loginBtn');
+  btn.disabled = false; btn.innerHTML = 'Sign In';
+}
+
+// ─── DEVICE LIMITS ────────────────────────────────────────────────────────────
+// Each login may be used on a set number of devices. The registerDevice Cloud Function
+// checks the limit and hands back a login stamped with this device's ID; Firestore rules
+// refuse devices that are no longer on the user's list. See functions/README.md.
+const FUNCTIONS_URL = 'https://asia-south1-dispatchpro-appcentrik.cloudfunctions.net';
+const DEFAULT_DEVICE_LIMITS = { admin: 2, office: 2, manager: 4, floor: 2 }; // same as functions/index.js
+let deviceStamped = false;     // this session carries this device's stamp
+let pendingDeviceError = null; // reported once the profile has loaded
+let unsubDevice = null;
+
+function getDeviceId() {
+  try {
+    let id = localStorage.getItem('dp_device_id');
+    if (!id) { id = crypto.randomUUID(); localStorage.setItem('dp_device_id', id); }
+    return id;
+  } catch(e) { return (window._deviceId ||= crypto.randomUUID()); }
+}
+function deviceLabel() {
+  const ua = navigator.userAgent;
+  const kind = /iPhone/.test(ua) ? 'iPhone'
+    : /iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) ? 'iPad'
+    : /Android/.test(ua) ? (/Mobile/.test(ua) ? 'Android phone' : 'Android tablet')
+    : /Macintosh/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows PC' : /Linux/.test(ua) ? 'Linux PC' : 'Device';
+  const app = matchMedia('(display-mode: standalone)').matches || navigator.standalone ? 'DispatchPro app'
+    : /Edg\//.test(ua) ? 'Edge' : /SamsungBrowser/.test(ua) ? 'Samsung Internet'
+    : /CriOS|Chrome\//.test(ua) ? 'Chrome' : /FxiOS|Firefox\//.test(ua) ? 'Firefox'
+    : /Safari\//.test(ua) ? 'Safari' : 'browser';
+  return `${kind} · ${app}`;
+}
+function deviceLimitFor(u, tenantLimits) {
+  if (u.role === 'superadmin') return Infinity;
+  if (Number.isInteger(u.deviceLimit) && u.deviceLimit > 0) return u.deviceLimit;
+  const t = tenantLimits?.[u.role];
+  return Number.isInteger(t) && t > 0 ? t : (DEFAULT_DEVICE_LIMITS[u.role] || 2);
+}
+function lastUsedText(ms) {
+  if (!ms) return 'not used yet';
+  const d = new Date(ms), time = d.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
+  return d.toDateString() === new Date().toDateString() ? `today, ${time}` : `${d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}, ${time}`;
+}
+
+// Calls a Cloud Function (callable protocol) with this login's token
+async function callFn(name, data) {
+  const token = await auth.currentUser.getIdToken();
+  let r;
+  try {
+    r = await fetch(`${FUNCTIONS_URL}/${name}`, { method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+      body: JSON.stringify({ data }) });
+  } catch(e) { const err = new Error('network'); err.code = 'unavailable'; throw err; }
+  const j = await r.json().catch(() => ({}));
+  if (j.error || !r.ok) { const err = new Error(j.error?.message || `HTTP ${r.status}`); err.code = j.error?.status || 'unavailable'; throw err; }
+  return j.result;
+}
+
+async function ensureDeviceStamp(user) {
+  const { claims } = await user.getIdTokenResult();
+  if (claims.deviceId === getDeviceId()) { deviceStamped = true; touchDevice(); return true; }
+  // Stamped for another device ID: this device's storage was cleared, so it counts as new
+  if (claims.deviceId) return stopLogin('Please log in again.');
+  return registerThisDevice([]);
+}
+
+async function registerThisDevice(evict) {
+  let r;
+  try {
+    r = await callFn('registerDevice', { deviceId: getDeviceId(), label: deviceLabel(), evict });
+  } catch(e) {
+    if (e.message === 'deactivated') return stopLogin('Your account has been deactivated. Ask your admin to turn it back on.');
+    if (e.message === 'tenant-inactive') return stopLogin('This business is inactive. Contact AppCentrik to reactivate it.');
+    // Server unreachable: carry on. Under strict device rules the profile read then
+    // fails and asks the user to log in again.
+    pendingDeviceError = e;
+    return true;
+  }
+  if (r.status === 'full') { showDevicePicker(r); return false; }
+  await signInWithCustomToken(auth, r.token);
+  deviceStamped = true;
+  markDeviceSeen();
+  return true;
+}
+
+function markDeviceSeen() { try { localStorage.setItem('dp_device_seen', getTodayStr()); } catch(e) {} }
+// Updates "last used" at most once a day
+function touchDevice() {
+  try { if (localStorage.getItem('dp_device_seen') === getTodayStr()) return; } catch(e) {}
+  callFn('registerDevice', { deviceId: getDeviceId(), label: deviceLabel() })
+    .then(markDeviceSeen)
+    .catch(e => { if (e.message === 'device-removed') doLogout(REMOVED_MSG); });
+}
+
+// Logged out from another device: the stamp is gone from the list
+function watchMyDevice() {
+  if (!deviceStamped || unsubDevice) return;
+  unsubDevice = onSnapshot(doc(db, 'userDevices', currentUser.uid), s => {
+    if (s.exists() && !s.data().devices?.[getDeviceId()]) doLogout(REMOVED_MSG);
+  }, e => console.log('device watch:', e.message));
+}
+
+// The login is on its limit: choose which device(s) to log out
+let pickerNeed = 1;
+function showDevicePicker(r) {
+  hideLoading();
+  showLogin();
+  pickerNeed = r.mustRemove;
+  const oldest = new Set(r.devices.slice(0, r.mustRemove).map(d => d.id));
+  document.getElementById('formContent').innerHTML = `
+    <div class="modal-title">This login can be used on ${plural(r.limit, 'device')}</div>
+    <div class="dev-intro">It's already logged in on the devices below. ${r.mustRemove > 1
+      ? `Choose ${r.mustRemove} to log out` : 'Choose one to log out'} so you can use it here.</div>
+    <div id="devPick">
+      ${r.devices.map(d => `
+        <label class="dev-row">
+          <input type="${r.mustRemove > 1 ? 'checkbox' : 'radio'}" name="devpick" value="${esc(d.id)}" ${oldest.has(d.id) ? 'checked' : ''} onchange="checkDevicePick()"/>
+          <span><b>${esc(d.label)}</b><small>Last used ${lastUsedText(d.lastSeen)}</small></span>
+        </label>`).join('')}
+    </div>
+    <div id="devPickErr" class="err-msg"></div>
+    <div class="action-row">
+      <button class="btn-outline" onclick="cancelDevicePick()">Cancel</button>
+      <button class="btn-accent" id="devPickBtn" onclick="confirmDevicePick()">Log out and continue</button>
+    </div>`;
+  document.getElementById('formModal').classList.add('open');
+}
+window.checkDevicePick = () => {
+  const n = document.querySelectorAll('#devPick input:checked').length;
+  document.getElementById('devPickBtn').disabled = n !== pickerNeed;
+};
+window.cancelDevicePick = async () => {
+  closeForm();
+  await signOut(auth);
+  resetLoginBtn();
+};
+window.confirmDevicePick = async () => {
+  const evict = [...document.querySelectorAll('#devPick input:checked')].map(i => i.value);
+  const btn = document.getElementById('devPickBtn');
+  btn.disabled = true; btn.textContent = 'Logging out…';
+  closeForm();
+  const run = ++sessionRun;
+  if (!(await registerThisDevice(evict)) || run !== sessionRun) return;
+  startSession(auth.currentUser);
+};
+
+// Team (admin) and Super Admin: see and remove a person's devices
+let deviceCtx = { users: [], devices: {}, limits: {}, back: null, forTeam: false };
+function deviceCountText(u) {
+  const n = Object.keys(deviceCtx.devices[u.uid] || {}).length;
+  const lim = deviceLimitFor(u, deviceCtx.limits);
+  return lim === Infinity ? plural(n, 'device') : `${n} of ${plural(lim, 'device')}`;
+}
+async function loadDeviceCtx(tenantId, users, limits) {
+  const ds = await getDocs(query(collection(db, 'userDevices'), where('tenantId', '==', tenantId)));
+  deviceCtx.devices = Object.fromEntries(ds.docs.map(d => [d.id, d.data().devices || {}]));
+  deviceCtx.users = users; deviceCtx.limits = limits || {};
+}
+window.openUserDevices = (uid) => {
+  const u = (deviceCtx.forTeam ? usersCache : deviceCtx.users).find(x => x.uid === uid);
+  if (!u) return;
+  const lim = deviceLimitFor(u, deviceCtx.limits);
+  const list = Object.entries(deviceCtx.devices[uid] || {})
+    .map(([id, d]) => ({ id, label: d.label, lastSeen: d.lastSeen?.toMillis?.() || 0 }))
+    .sort((a, b) => b.lastSeen - a.lastSeen);
+  const isSuperView = currentProfile.role === 'superadmin';
+  const roleDefault = deviceLimitFor({ role: u.role }, deviceCtx.limits);
+  document.getElementById('detailContent').innerHTML = `
+    <div class="modal-title">${esc(u.name)}'s devices</div>
+    <div class="dev-intro">${esc(deviceCountText(u))}. Removing a device logs it out within a few seconds.</div>
+    ${list.length ? list.map(d => `
+      <div class="dev-row">
+        <span><b>${esc(d.label)}</b>${uid === currentUser.uid && d.id === getDeviceId() ? ' <em>This device</em>' : ''}<small>Last used ${lastUsedText(d.lastSeen)}</small></span>
+        ${uid === currentUser.uid && d.id === getDeviceId() ? '' : `<button class="dev-remove" onclick="removeUserDevice('${uid}','${esc(d.id)}',${jsArg(d.label)})">Remove</button>`}
+      </div>`).join('') : `<div class="dev-intro">Not logged in on any device.</div>`}
+    ${isSuperView ? `
+      <div class="form-group" style="margin-top:16px;"><label class="form-label">Devices allowed for ${esc(u.name)}</label>
+        <input class="form-input" type="number" id="dev-user-limit" min="1" max="50" inputmode="numeric"
+          value="${Number.isInteger(u.deviceLimit) ? u.deviceLimit : ''}" placeholder="${roleDefault} (role default)"/></div>
+      <button class="btn-accent" style="width:100%;" onclick="saveUserDeviceLimit('${uid}')">Save limit</button>` : ''}
+    <button class="btn-outline" style="width:100%;margin-top:8px;" onclick="${deviceCtx.back ? 'deviceCtx.back()' : 'closeDetail()'}">${deviceCtx.back ? 'Back' : 'Close'}</button>`;
+  document.getElementById('detailModal').classList.add('open');
+};
+window.deviceCtx = deviceCtx;
+window.removeUserDevice = async (uid, deviceId, label) => {
+  if (!confirm(`Remove ${label}? It will be logged out.`)) return;
+  try {
+    await callFn('removeDevice', { uid, deviceId });
+    delete deviceCtx.devices[uid]?.[deviceId];
+    showToast(`${label} removed`);
+    openUserDevices(uid);
+    if (currentProfile.role === 'admin') renderTab(currentTab);
+  } catch(e) {
+    showToast("Couldn't remove the device. Check your connection and try again.", 'error');
+  }
+};
+window.saveUserDeviceLimit = async (uid) => {
+  const v = document.getElementById('dev-user-limit').value.trim();
+  const n = Number(v);
+  if (v && !(Number.isInteger(n) && n >= 1 && n <= 50)) { showToast('Enter a number from 1 to 50, or leave it empty', 'error'); return; }
+  try {
+    await updateDoc(doc(db, 'users', uid), { deviceLimit: v ? n : deleteField() });
+    deviceCtx.users = deviceCtx.users.map(u => u.uid === uid ? { ...u, deviceLimit: v ? n : undefined } : u);
+    showToast(v ? `Limit set to ${plural(n, 'device')}` : 'Back to the role default');
+    openUserDevices(uid);
+  } catch(e) {
+    showToast("Couldn't save the limit. Try again.", 'error');
+  }
+};
 
 function hideLoading() {
   const el = document.getElementById('loadingScreen');
@@ -1496,6 +1746,10 @@ function hideLoading() {
 function showLogin() {
   document.getElementById('loginScreen').classList.add('active');
   document.getElementById('appScreen').classList.remove('active');
+  try {
+    const why = localStorage.getItem('dp_logout_reason');
+    if (why) { localStorage.removeItem('dp_logout_reason'); setTimeout(() => showErr('loginErr', why), 400); }
+  } catch(e) {}
 }
 function showApp() {
   document.getElementById('loginScreen').classList.remove('active');
@@ -1671,7 +1925,17 @@ window.confirmLogout = () => {
   document.getElementById('formModal').classList.add('open');
 };
 
-async function doLogout() {
+// reason: set when this device was logged out from elsewhere; shown on the login screen
+let loggingOut = false;
+async function doLogout(reason) {
+  if (loggingOut) return;
+  loggingOut = true;
+  if (unsubDevice) { unsubDevice(); unsubDevice = null; }
+  // A manual log out frees this device's slot
+  if (deviceStamped && typeof reason !== 'string') {
+    await Promise.race([callFn('removeDevice', { uid: currentUser.uid, deviceId: getDeviceId() }).catch(() => {}),
+      new Promise(r => setTimeout(r, 4000))]);
+  }
   resetTopSearch();
   if (unsubOrders) unsubOrders();
   if (unsubDone) { unsubDone(); unsubDone = null; }
@@ -1688,6 +1952,8 @@ async function doLogout() {
   clearSyncStores();
   await signOut(auth);
   try { await terminate(db); await clearIndexedDbPersistence(db); } catch(e) {}
+  // Shown on the login screen after the reload
+  if (typeof reason === 'string') try { localStorage.setItem('dp_logout_reason', reason); } catch(e) {}
   location.reload(); // fresh Firestore instance for the next login
 }
 
@@ -2362,6 +2628,11 @@ async function loadUsers() {
     const q = query(collection(db, 'users'), where('tenantId', '==', currentTenantId));
     const snap = await getDocs(q);
     usersCache = snap.docs.map(d => ({ uid: d.id, ...d.data() }));
+    try {
+      const t = await getDoc(doc(db, 'tenants', currentTenantId));
+      await loadDeviceCtx(currentTenantId, usersCache, t.data()?.deviceLimits);
+      deviceCtx.back = null; deviceCtx.forTeam = true;
+    } catch(e) { reportLoadError('devices-load', e); }
     refreshCurrentTab();
   } catch(e) {
     usersLoaded = false; // retry on next visit
@@ -2900,6 +3171,7 @@ function renderUsers() {
             <div>
               <div class="user-name">${esc(u.name)} ${isDisabled?'<span style="font-size:10px;color:var(--red);">(Deactivated)</span>':''}</div>
               <div class="user-meta">${esc(u.email)}</div>
+              ${deviceCtx.forTeam ? `<button class="dev-link" onclick="openUserDevices('${u.uid}')">${esc(deviceCountText(u))}</button>` : ''}
             </div>
           </div>
           <div style="display:flex;flex-direction:column;align-items:flex-end;gap:6px;">
@@ -2919,7 +3191,7 @@ function renderUsers() {
               </div>` : '<span style="font-size:10px;color:var(--text3);">You</span>'}
           </div>
         </div>`}).join('')
-        : emptyState('user', 'No team members yet', 'Tap + Add User to invite your staff')}
+        : emptyState('user', 'No team members yet', 'Tap + Add to invite your staff')}
     </div>`;
 }
 
@@ -3271,6 +3543,13 @@ function renderSuperTenants() {
               background:${t.godownCreateOrders===true?'var(--green)':'var(--bg2)'};
               color:${t.godownCreateOrders===true?'white':'var(--text2)'};">${t.godownCreateOrders===true?'ON':'OFF'}</button>
           </div>
+          <div class="dev-limits">
+            <div>
+              <div style="font-size:13px;font-weight:500;color:var(--text);">Device limits</div>
+              <div style="font-size:11px;color:var(--text2);">${esc(deviceLimitsText(t.deviceLimits))}</div>
+            </div>
+            <button class="btn-outline btn-sm" onclick="openDeviceLimits('${t.id}')">Edit</button>
+          </div>
           <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;">
             <button class="btn-outline" style="flex:1;padding:9px;font-size:12px;" onclick="openAddTenantUser('${t.id}',${jsArg(t.name)})">Add User</button>
             <button class="btn-outline" style="flex:1;padding:9px;font-size:12px;" onclick="viewTenantUsers('${t.id}',${jsArg(t.name)})">Users</button>
@@ -3281,6 +3560,44 @@ function renderSuperTenants() {
         : emptyState('building', 'No businesses yet', 'Tap New Business to add your first client')}
     </div>`;
 }
+
+const DEVICE_ROLES = [['admin', 'Admin'], ['office', 'Office'], ['manager', 'Godown Staff'], ['floor', 'Floor']];
+function deviceLimitsText(limits) {
+  return DEVICE_ROLES.map(([r, label]) => `${label} ${deviceLimitFor({ role: r }, limits)}`).join(' · ');
+}
+window.openDeviceLimits = (tenantId) => {
+  const t = tenantsCache.find(x => x.id === tenantId);
+  document.getElementById('formContent').innerHTML = `
+    <div class="modal-title">Device limits — ${esc(t.name)}</div>
+    <div class="dev-intro">How many devices each login of this role can be used on. A person can get their own limit under Users.</div>
+    <div class="dev-grid">
+      ${DEVICE_ROLES.map(([r, label]) => `
+        <div class="form-group"><label class="form-label">${label}</label>
+          <input class="form-input" type="number" id="dl-${r}" min="1" max="50" inputmode="numeric" value="${deviceLimitFor({ role: r }, t.deviceLimits)}"/></div>`).join('')}
+    </div>
+    <div class="action-row">
+      <button class="btn-outline" onclick="closeForm()">Cancel</button>
+      <button class="btn-accent" onclick="saveDeviceLimits('${tenantId}')">Save</button>
+    </div>`;
+  document.getElementById('formModal').classList.add('open');
+};
+window.saveDeviceLimits = async (tenantId) => {
+  const limits = {};
+  for (const [r, label] of DEVICE_ROLES) {
+    const n = Number(document.getElementById('dl-' + r).value);
+    if (!Number.isInteger(n) || n < 1 || n > 50) { showToast(`${label}: enter a number from 1 to 50`, 'error'); return; }
+    limits[r] = n;
+  }
+  try {
+    await updateDoc(doc(db, 'tenants', tenantId), { deviceLimits: limits });
+    tenantsCache = tenantsCache.map(t => t.id === tenantId ? { ...t, deviceLimits: limits } : t);
+    closeForm();
+    showToast('Device limits saved');
+    renderTab(0);
+  } catch(e) {
+    showToast("Couldn't save the limits. Try again.", 'error');
+  }
+};
 
 // ─── SUPER ADMIN: ERROR LOGS ──────────────────────────────────────────────────
 let errorLogsCache = null; // fetched when the Errors tab opens (latest 50)
@@ -4411,13 +4728,16 @@ window.viewTenantUsers = async (tenantId, tenantName) => {
     const q = query(collection(db, 'users'), where('tenantId','==',tenantId));
     const snap = await getDocs(q);
     const users = snap.docs.map(d=>({ uid:d.id, ...d.data() }));
+    await loadDeviceCtx(tenantId, users, tenantsCache.find(t => t.id === tenantId)?.deviceLimits);
+    deviceCtx.back = () => viewTenantUsers(tenantId, tenantName); deviceCtx.forTeam = false;
     document.getElementById('detailContent').innerHTML = `
       <div class="modal-title">Users — ${esc(tenantName)}</div>
       ${users.length ? users.map(u=>`
         <div class="user-card">
           <div class="user-info">
             <div class="user-avatar">${initials(u.name)}</div>
-            <div><div class="user-name">${esc(u.name)}</div><div class="user-meta">${esc(u.email)}</div></div>
+            <div><div class="user-name">${esc(u.name)}</div><div class="user-meta">${esc(u.email)}</div>
+              <button class="dev-link" onclick="openUserDevices('${u.uid}')">${esc(deviceCountText(u))}</button></div>
           </div>
           ${getRoleBadge(u.role)}
         </div>`).join('') : emptyState('user', `No users yet`)}

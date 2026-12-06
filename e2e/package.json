@@ -4,7 +4,7 @@
   "description": "Browser tests: real index.html in Chromium against the Firebase emulators, with firestore.rules enforced",
   "scripts": {
     "build": "esbuild fbentry.js --bundle --format=esm --outfile=fb.js",
-    "emulators": "firebase emulators:start --only auth,firestore --project dispatchpro-appcentrik --config ../firebase.json",
+    "emulators": "firebase emulators:start --only auth,firestore,functions --project dispatchpro-appcentrik --config ../firebase.json",
     "serve": "cd .. && python3 -m http.server 5173 --bind 127.0.0.1",
     "test": "node e2e.cjs",
     "shots": "node shots.cjs shots",

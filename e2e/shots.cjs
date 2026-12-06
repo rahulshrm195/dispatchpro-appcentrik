@@ -20,7 +20,7 @@ async function signUp(email) {
   const now = Date.now(), ts = ms => Timestamp.fromMillis(ms), H = 3600e3;
   await env.withSecurityRulesDisabled(async ctx => {
     const db = ctx.firestore();
-    await setDoc(doc(db, 'tenants/acme'), { name: 'Moksh Laminates', city: 'Nashik', active: true, godownCreateOrders: true });
+    await setDoc(doc(db, 'tenants/acme'), { name: 'Moksh Laminates', city: 'Nashik', active: true, godownCreateOrders: true, deviceLimits: { admin: 50, office: 50, manager: 50, floor: 50 } });
     await setDoc(doc(db, 'tenants/beta'), { name: 'Shree Plywood', city: 'Pune', active: true });
     for (const [k, [email, role, name]] of Object.entries(people))
       await setDoc(doc(db, 'users', uids[k]), { name, email, role, tenantId: role === 'superadmin' ? '' : 'acme', tenantName: role === 'superadmin' ? '' : 'Moksh Laminates' });
@@ -56,6 +56,8 @@ async function signUp(email) {
     await ctx.route(/^http:\/\/127\.0\.0\.1:5173\/(index\.html)?(\?.*)?$/, async r => { const res = await r.fetch(); let body = await res.text();
       body = body.replace("connect-src 'self'", "connect-src 'self' http://127.0.0.1:9099 http://127.0.0.1:8080 ws://127.0.0.1:8080"); r.fulfill({ response: res, body }); });
     await ctx.route(/fonts\.(googleapis|gstatic)\.com/, r => r.abort());
+    await ctx.route(/^https:\/\/asia-south1-dispatchpro-appcentrik\.cloudfunctions\.net\//, async r =>
+      r.fulfill({ response: await r.fetch({ url: r.request().url().replace(/^https:\/\/[^/]+/, 'http://127.0.0.1:5001/dispatchpro-appcentrik/asia-south1') }) }));
     const p = await ctx.newPage();
     p.on('pageerror', e => errors.push(e.message));
     p.on('dialog', d => d.dismiss());
