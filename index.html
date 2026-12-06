@@ -306,6 +306,13 @@ transition:transform 0.15s;}
 .seg{display:flex;gap:8px;}
 .seg-btn{flex:1;padding:11px;border-radius:var(--radius);font-family:'DM Sans',sans-serif;font-size:14px;font-weight:500;cursor:pointer;border:2px solid var(--border2);background:var(--bg2);color:var(--text2);transition:background 0.15s,color 0.15s,border-color 0.15s;}
 .seg-btn.on{border-color:var(--accent);background:var(--accent);color:white;}
+/* Compact one-line choice (label left, two-option switch right), e.g. New Order options */
+.opt-row{display:flex;align-items:center;gap:10px;margin-bottom:8px;}
+.opt-label{flex:0 0 56px;font-size:12px;font-weight:500;color:var(--text2);}
+.seg.compact{flex:1;gap:0;padding:3px;background:var(--bg3);border-radius:var(--radius);}
+.seg.compact .seg-btn{padding:8px 4px;border:none;border-radius:calc(var(--radius) - 2px);background:transparent;font-size:13px;}
+.seg.compact .seg-btn.on{background:var(--accent);color:white;}
+.opt-note{font-size:12px;padding:8px 10px;border-radius:6px;margin:0 0 8px 66px;}
 .items-sep.plain{background:none;border:none;padding:5px 0;}
 .detail-title{font-size:11px;font-weight:500;color:var(--text2);margin-bottom:8px;text-transform:uppercase;letter-spacing:0.5px;}
 .btn-block{display:block;width:100%;padding:12px;margin-bottom:8px;border-radius:var(--radius);font-family:'DM Sans',sans-serif;font-size:13px;font-weight:500;cursor:pointer;border:1.5px solid transparent;}
@@ -452,9 +459,18 @@ const app2 = initializeApp({
 const auth2 = getAuth(app2);
 
 // ─── VERSION ─────────────────────────────────────────────────────────────────
-const APP_VERSION = 'v1.3.38';
+const APP_VERSION = 'v1.3.39';
 const APP_BUILD   = '6 Dec 2026';
 const CHANGELOG = [
+  {
+    version: 'v1.3.39',
+    date: '6 Dec 2026',
+    tag: 'Design',
+    changes: [
+      'New Order: Type, Source and Status are now compact one-line switches, so Laminate Items sit much higher on the screen',
+      'New Order: the search box hides once a customer is picked (tap × to change customer)'
+    ]
+  },
   {
     version: 'v1.3.38',
     date: '6 Dec 2026',
@@ -3544,8 +3560,8 @@ window.selectOrderType = (type) => {
   document.getElementById('nof-project-note').style.display = isProject ? 'block' : 'none';
   const sourceGroup = document.getElementById('source-group');
   const holdGroup = document.getElementById('hold-group');
-  if (sourceGroup) sourceGroup.style.display = isProject ? 'none' : 'block';
-  if (holdGroup) holdGroup.style.display = isProject ? 'none' : 'block';
+  if (sourceGroup) sourceGroup.style.display = isProject ? 'none' : '';
+  if (holdGroup) holdGroup.style.display = isProject ? 'none' : '';
 };
 
 // Toggle groups: highlight the chosen button, un-highlight the rest
@@ -3606,47 +3622,35 @@ function buildNewOrderForm() {
           oninput="this.value=parsePhone(this.value)"/>
       </div>
     </div>
-    <div class="form-group" id="ordertype-group"${hide}>
-      <label class="form-label">Order type</label>
-      <div class="seg">
-        <button id="type-regular" class="seg-btn on" onclick="selectOrderType('regular')">
-          Regular
-        </button>
-        <button id="type-project" class="seg-btn" onclick="selectOrderType('project')">
-          Project
-        </button>
+    <div class="form-group">
+      <div class="opt-row" id="ordertype-group"${hide}>
+        <span class="opt-label">Type</span>
+        <div class="seg compact">
+          <button id="type-regular" class="seg-btn on" onclick="selectOrderType('regular')">Regular</button>
+          <button id="type-project" class="seg-btn" onclick="selectOrderType('project')">Project</button>
+        </div>
       </div>
       <input type="hidden" id="nof-ordertype" value="regular"/>
-      <div id="nof-project-note" style="display:none;font-size:12px;color:#5B21B6;background:#EDE9FE;
-        padding:8px 10px;border-radius:6px;margin-top:8px;">
+      <div id="nof-project-note" class="opt-note" style="display:none;color:#5B21B6;background:#EDE9FE;">
         Project orders go direct from the company. Godown Staff don't see them.
       </div>
-    </div>
-    <div class="form-group" id="source-group">
-      <label class="form-label">Source</label>
-      <div class="seg">
-        <button id="src-whatsapp" class="seg-btn on" onclick="selectSource('WhatsApp')">
-          WhatsApp
-        </button>
-        <button id="src-call" class="seg-btn" onclick="selectSource('Call')">
-          Call
-        </button>
+      <div class="opt-row" id="source-group">
+        <span class="opt-label">Source</span>
+        <div class="seg compact">
+          <button id="src-whatsapp" class="seg-btn on" onclick="selectSource('WhatsApp')">WhatsApp</button>
+          <button id="src-call" class="seg-btn" onclick="selectSource('Call')">Call</button>
+        </div>
       </div>
       <input type="hidden" id="nof-source" value="WhatsApp"/>
-    </div>
-    <div class="form-group" id="hold-group"${hide}>
-      <label class="form-label">Order status</label>
-      <div class="seg">
-        <button id="src-statusnew" class="seg-btn on" onclick="selectOrderHold(false)">
-          Send to Godown
-        </button>
-        <button id="src-statushold" class="seg-btn" onclick="selectOrderHold(true)">
-          Save on Hold
-        </button>
+      <div class="opt-row" id="hold-group"${hide}>
+        <span class="opt-label">Status</span>
+        <div class="seg compact">
+          <button id="src-statusnew" class="seg-btn on" onclick="selectOrderHold(false)">Send to Godown</button>
+          <button id="src-statushold" class="seg-btn" onclick="selectOrderHold(true)">On Hold</button>
+        </div>
       </div>
       <input type="hidden" id="nof-ishold" value="false"/>
-      <div id="nof-hold-note" style="display:none;font-size:12px;color:#c2410c;background:#fff7ed;
-        padding:8px 10px;border-radius:6px;margin-top:8px;">
+      <div id="nof-hold-note" class="opt-note" style="display:none;color:#c2410c;background:#fff7ed;">
         Godown Staff won't see this order until you release it from the Hold tab.
       </div>
     </div>
@@ -3825,6 +3829,11 @@ window.selectCustomer = (id, name, phone) => {
   const sel = document.getElementById('nof-selected');
   document.getElementById('nof-selected-label').textContent = name + ' · ' + phone;
   sel.style.display = 'flex'; sel.style.alignItems = 'center'; sel.style.justifyContent = 'space-between';
+  sel.style.marginTop = '0';
+  document.getElementById('nof-search').style.display = 'none';
+  // Next step is the items: put the cursor in the first empty laminate field
+  const i = newOrderItems.findIndex(it => it.type !== 'separator' && !it.laminate);
+  if (i >= 0) document.getElementById('item-lam-' + i)?.focus();
 };
 
 window.clearCustomerSelection = () => {
@@ -3832,8 +3841,10 @@ window.clearCustomerSelection = () => {
   document.getElementById('nof-cust-name').value = '';
   document.getElementById('nof-cust-phone').value = '';
   document.getElementById('nof-selected').style.display = 'none';
-  document.getElementById('nof-search').value = '';
-  document.getElementById('nof-search').focus();
+  const search = document.getElementById('nof-search');
+  search.style.display = '';
+  search.value = '';
+  search.focus();
 };
 
 window.showNewCustomerFields = () => {

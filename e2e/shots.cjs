@@ -82,7 +82,12 @@ async function signUp(email) {
       await p.evaluate(() => { try { doFilter('all'); } catch (e) {} });
       const card = p.locator('.order-card').first();
       if (await card.count()) { await card.click(); await p.waitForTimeout(600); await shot(p, 'office-detail'); await p.evaluate(() => { try { closeDetail(); } catch (e) {} }); }
-      if (await p.locator('#fabBtn.visible').count()) { await p.click('#fabBtn'); await p.waitForTimeout(600); await shot(p, 'office-neworder'); }
+      if (await p.locator('#fabBtn.visible').count()) { await p.click('#fabBtn'); await p.waitForTimeout(600); await shot(p, 'office-neworder');
+        // What fits on one phone screen once a customer is picked (viewport only, not full page)
+        await p.fill('#nof-search', 'Sharma'); await p.click('#nof-results >> text=Sharma Interiors', { timeout: 5000 }).catch(() => {});
+        // Small phone / large text size: the sheet fills the screen, as on most staff phones
+        await p.setViewportSize({ width: 400, height: 680 }); await p.evaluate(() => document.querySelector('#formModal .modal-sheet').scrollTop = 0);
+        await p.waitForTimeout(400); await p.screenshot({ path: path.join(OUT, 'office-neworder-picked.png') }); }
     }
     await p.context().close();
   }
