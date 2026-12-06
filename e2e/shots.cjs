@@ -87,7 +87,17 @@ async function signUp(email) {
         await p.fill('#nof-search', 'Sharma'); await p.click('#nof-results >> text=Sharma Interiors', { timeout: 5000 }).catch(() => {});
         // Small phone / large text size: the sheet fills the screen, as on most staff phones
         await p.setViewportSize({ width: 400, height: 680 }); await p.evaluate(() => document.querySelector('#formModal .modal-sheet').scrollTop = 0);
-        await p.waitForTimeout(400); await p.screenshot({ path: path.join(OUT, 'office-neworder-picked.png') }); }
+        await p.waitForTimeout(400); await p.screenshot({ path: path.join(OUT, 'office-neworder-picked.png') });
+        // Filled in, on Hold, at a typical phone height
+        await p.setViewportSize({ width: 400, height: 860 });
+        await p.fill('#item-lam-0', 'AHG 142 Walnut').catch(() => {}); await p.fill('#item-qty-0', '12').catch(() => {});
+        for (const [k, lam, q] of [[1, 'MERINO 2210 SF', 10], [3, 'GREENLAM 5501', 8], [4, 'CENTURY 3345 Oak', 16]]) {
+          if (k === 3) await p.click('text=+ New Site').catch(() => {}); else await p.click('text=+ Add laminate').catch(() => {});
+          if (k === 4) await p.click('text=+ Add laminate').catch(() => {});
+          await p.fill('#item-lam-' + k, lam).catch(() => {}); await p.fill('#item-qty-' + k, String(q)).catch(() => {});
+        }
+        await p.evaluate(() => { document.activeElement?.blur(); selectOrderHold(true); });
+        await p.waitForTimeout(400); await p.screenshot({ path: path.join(OUT, 'office-neworder-hold.png') }); }
     }
     await p.context().close();
   }
