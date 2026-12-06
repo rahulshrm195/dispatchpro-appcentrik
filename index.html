@@ -166,6 +166,9 @@ body{font-family:'DM Sans',sans-serif;background:var(--bg);color:var(--text);min
 /* MODAL */
 .modal-overlay{display:none;position:fixed;inset:0;background:rgba(15,23,42,0.6);z-index:200;align-items:flex-end;justify-content:center;}
 .modal-overlay.open{display:flex;}
+/* Full-height sheet whose top never moves: notes that appear (Hold, Project) push the
+   content below them down instead of growing the sheet upwards under the user's finger */
+.modal-sheet.fixed-top{min-height:92vh;min-height:92dvh;}
 .modal-sheet{background:var(--bg);border-radius:20px 20px 0 0;width:100%;max-width:480px;max-height:92vh;overflow-y:auto;padding:16px 16px calc(40px + env(safe-area-inset-bottom, 0px));animation:slideUp 0.25s ease;}
 @keyframes slideUp{from{transform:translateY(40px);opacity:0;}to{transform:translateY(0);opacity:1;}}
 .modal-handle{width:36px;height:4px;background:var(--border2);border-radius:4px;margin:0 auto 16px;}
@@ -459,9 +462,17 @@ const app2 = initializeApp({
 const auth2 = getAuth(app2);
 
 // ─── VERSION ─────────────────────────────────────────────────────────────────
-const APP_VERSION = 'v1.3.39';
+const APP_VERSION = 'v1.3.40';
 const APP_BUILD   = '6 Dec 2026';
 const CHANGELOG = [
+  {
+    version: 'v1.3.40',
+    date: '6 Dec 2026',
+    tag: 'Design',
+    changes: [
+      'New Order: the form opens at full height, so choosing On Hold or Project no longer shifts the switches up; the note appears below them instead'
+    ]
+  },
   {
     version: 'v1.3.39',
     date: '6 Dec 2026',
@@ -3279,7 +3290,10 @@ window.openDetail = (id) => {
 };
 
 window.closeDetail = () => document.getElementById('detailModal').classList.remove('open');
-window.closeForm = () => document.getElementById('formModal').classList.remove('open');
+window.closeForm = () => {
+  document.getElementById('formModal').classList.remove('open');
+  document.querySelector('#formModal .modal-sheet').classList.remove('fixed-top');
+};
 
 window.openCancelOrder = (id) => {
   const o = allOrdersCache.find(x=>x.id===id);
@@ -3582,6 +3596,7 @@ window.openNewOrder = () => {
   }
   newOrderItems = [{ laminate: '', qty: '' }];
   document.getElementById('formContent').innerHTML = buildNewOrderForm();
+  document.querySelector('#formModal .modal-sheet').classList.add('fixed-top');
   document.getElementById('formModal').classList.add('open');
 };
 

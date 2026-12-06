@@ -493,6 +493,20 @@ async function signUp(email) {
   // v1.3.39: compact New Order options
   const nf = await newPage('neworder'); await login(nf, 'office'); await nf.waitForSelector('#tab-0', { timeout: 15000 });
   await nf.evaluate(() => openNewOrder()); await nf.waitForSelector('#type-project');
+  // v1.3.40: the switches stay put when the Hold / Project notes appear (sheet top is fixed)
+  const yOf = () => nf.evaluate(() => ['type-regular', 'src-statusnew'].map(id => Math.round(document.getElementById(id).getBoundingClientRect().top)));
+  const steady = [];
+  for (const h of [680, 860]) {
+    await nf.setViewportSize({ width: 400, height: h }); await nf.waitForTimeout(300);
+    const before = await yOf();
+    await nf.click('#src-statushold'); await nf.waitForTimeout(300); const onHold = await yOf();
+    await nf.click('#src-statusnew'); await nf.waitForTimeout(300); const back = await yOf();
+    await nf.click('#type-project'); await nf.waitForTimeout(300); const proj = (await yOf())[0];
+    await nf.click('#type-regular'); await nf.waitForTimeout(300);
+    steady.push(JSON.stringify(before) === JSON.stringify(onHold) && JSON.stringify(before) === JSON.stringify(back) && proj === before[0] ? 'ok' : `${h}: ${before}/${onHold}/${back}/${proj}`);
+  }
+  check('v1.3.40: New Order switches stay in place when On Hold / Project notes appear', steady.every(x => x === 'ok'), steady.join(' '));
+  await nf.setViewportSize({ width: 400, height: 860 });
   await nf.click('#type-project');
   const projHides = !(await nf.isVisible('#source-group')) && !(await nf.isVisible('#hold-group')) && await nf.isVisible('#nof-project-note');
   await nf.click('#type-regular');
