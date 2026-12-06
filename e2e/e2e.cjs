@@ -557,7 +557,8 @@ async function signUp(email) {
       switchTab(i); await new Promise(r => setTimeout(r, 250));
       out.push({ tab: window._tabs[i].label, title: document.getElementById('tbTitle').textContent.trim(),
         h: Math.round(document.getElementById('topbar').getBoundingClientRect().height),
-        leftover: !!document.querySelector('#mainContent .page-header') });
+        leftover: !!document.querySelector('#mainContent .page-header'),
+        logout: getComputedStyle(document.getElementById('tbLogout')).display !== 'none' });
     }
     switchTab(0); return out;
   });
@@ -571,6 +572,8 @@ async function signUp(email) {
   const badTabs = allTabs.filter(t => !t.title || t.leftover).map(t => t.tab);
   check('v1.3.42: every tab of every role has its title in the banner and no leftover page header', badTabs.length === 0 && allTabs.length >= 15, `${allTabs.length} tabs; bad: ${badTabs.join(', ')}`);
   check('v1.3.42: the banner is the same height on every tab of every role', heights.length === 1, JSON.stringify(heights));
+  const logoutWrong = Object.entries(audits).flatMap(([who, tabs]) => tabs.filter((t, i) => t.logout !== (i === 0)).map(t => `${who}/${t.tab}`));
+  check('v1.3.43: Log out shows on each role\'s first tab only (Dashboard for admin)', logoutWrong.length === 0 && audits.admin[0].tab === 'Dashboard' && audits.admin[0].logout, logoutWrong.join(', '));
   // Orders date button: past date shows a Today button that jumps back
   await office.evaluate(d => { switchTab(0); doDateFilter(d); }, istDate(Date.now())); await office.waitForTimeout(400);
   const todayPill = (await office.textContent('#tbActions .tb-pill:not(.today)')).trim();
@@ -604,6 +607,16 @@ async function signUp(email) {
   const rp = await ra.evaluate(() => ({ open: document.getElementById('formModal').classList.contains('open'), pill: document.querySelector('#tbActions .tb-pill')?.textContent.trim() }));
   const monthStart = new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' }).replace(/^\d+/, '1');
   check('v1.3.42: Reports date button opens the sheet; This month applies and closes it', !rp.open && rp.pill.startsWith(monthStart + ' –'), JSON.stringify({ ...rp, monthStart }));
+  // Log out asks Yes / No: No keeps the session, Yes signs out
+  await ra.evaluate(() => switchTab(0)); await ra.waitForTimeout(300);
+  await ra.click('#tbLogout');
+  const askText = (await ra.textContent('#formContent .modal-title')).trim();
+  await ra.click('#formContent >> text=No'); await ra.waitForTimeout(400);
+  const afterNo = await ra.evaluate(() => ({ open: document.getElementById('formModal').classList.contains('open'), app: document.getElementById('appScreen').classList.contains('active') }));
+  await ra.click('#tbLogout'); await ra.click('#formContent >> text=Yes, log out');
+  await ra.waitForSelector('#loginScreen.active', { timeout: 15000 }).catch(() => {});
+  const loggedOut = await ra.evaluate(() => document.getElementById('loginScreen').classList.contains('active') && !document.getElementById('appScreen').classList.contains('active'));
+  check('v1.3.43: Log out asks Yes / No; No keeps you logged in, Yes logs out', askText === 'Log out of DispatchPro?' && !afterNo.open && afterNo.app && loggedOut, JSON.stringify({ askText, ...afterNo, loggedOut }));
 
   // No other page hit a load error during the whole run (catches false alarms, e.g. on logout)
   const KINDS = /^(tenant-listener|orders-listener|move-to-history|history-load|done-listener|customers-load|laminates-load|users-load|notes-listener|laminate-save|customer-history):/;
