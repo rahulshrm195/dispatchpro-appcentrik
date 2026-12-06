@@ -14,6 +14,8 @@
   - fixed fields and size limits in the rules;
   - only the super admin can read or delete.
 - [ ] Hook `window` `error` and `unhandledrejection` events.
+- [ ] Every `onSnapshot` has an error callback, and every background `getDocs` catch reports the failure: `logError` plus a red toast once per session (`reportLoadError(kind, e, msg)`). A load that fails with only a `console.log` shows staff an incomplete list, or wrong report totals, as if it were complete. Grep for `console.log(` inside catch blocks and for `onSnapshot(` calls with no second callback.
+- [ ] Test it: force a load to fail (deactivate the user after login, then open a tab that fetches on first open) and expect the red message. Also assert that no other page logged a load error during the run, to catch false alarms such as listeners closing on logout.
 - [ ] The super admin has an Errors tab. Old reports are purged (90 days) to match the privacy notice.
 
 ## Time and dates (India)

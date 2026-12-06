@@ -2,3 +2,4 @@ node_modules/
 fb.js
 shots/
 *.png
+*-debug.log
