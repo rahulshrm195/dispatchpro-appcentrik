@@ -3,7 +3,7 @@ const { chromium } = require('playwright');
 const fs = require('fs');
 const path = require('path');
 const { initializeTestEnvironment } = require('@firebase/rules-unit-testing');
-const { doc, setDoc, getDocs, collection, Timestamp } = require('firebase/firestore');
+const { doc, setDoc, updateDoc, getDocs, collection, Timestamp } = require('firebase/firestore');
 
 const PROJECT = 'dispatchpro-appcentrik';
 const APP = 'http://127.0.0.1:5173/';
@@ -479,6 +479,21 @@ async function signUp(email) {
   let left = [];
   await env.withSecurityRulesDisabled(async (ctx) => { left = (await getDocs(collection(ctx.firestore(), 'errorLogs'))).docs.map(d => d.id); });
   check('Privacy: error reports older than 90 days are deleted, recent ones kept', !left.includes('old1') && left.includes('new1'), JSON.stringify(left));
+
+  // v1.3.38: a failed load says so in red instead of silently showing an incomplete list.
+  // Deactivate the admin after login, then open Team (fetched on first open): the rules refuse it.
+  const lf = await newPage('load-fail'); await login(lf, 'admin'); await lf.waitForSelector('#tab-0', { timeout: 15000 });
+  await lf.waitForTimeout(1500);
+  await env.withSecurityRulesDisabled(async (ctx) => { await updateDoc(doc(ctx.firestore(), 'users', uids.admin), { disabled: true }); });
+  await lf.locator('[id^=tab-]', { hasText: 'Team' }).first().click();
+  const lft = await toast(lf, /Couldn't load/).catch(() => '');
+  const lfRed = await lf.evaluate(() => document.getElementById('toast').classList.contains('error'));
+  await env.withSecurityRulesDisabled(async (ctx) => { await updateDoc(doc(ctx.firestore(), 'users', uids.admin), { disabled: false }); });
+  check('Reliability: failed load shows a red message with what to do', /reopen the app/.test(lft) && lfRed, lft);
+  // No other page hit a load error during the whole run (catches false alarms, e.g. on logout)
+  const KINDS = /^(tenant-listener|orders-listener|move-to-history|history-load|done-listener|customers-load|laminates-load|users-load|notes-listener|laminate-save|customer-history):/;
+  const falseAlarms = Object.entries(logs).filter(([l]) => l !== 'load-fail').flatMap(([l, ls]) => ls.filter(x => KINDS.test(x)).map(x => `[${l}] ${x}`));
+  check('Reliability: no load errors reported during normal use', falseAlarms.length === 0, falseAlarms.slice(0, 5).join(' | '));
   console.log(`\n${results.filter(r => r.ok).length}/${results.length} passed (incl. backlog round)`);
   if (errors.length) console.log('\nOther browser errors:\n' + errors.join('\n'));
   console.log(`\n${results.filter(r => r.ok).length}/${results.length} passed`);

@@ -36,6 +36,9 @@ that it looks calmer and reads better.
 ## Code
 - [ ] Collapse copy-pasted render blocks into helpers (e.g. three order-item lists became one `itemListHtml(items, {large, total})`).
 - [ ] Delete dead functions and unused CSS (check that nothing builds class names dynamically first).
+- [ ] Comments explain *why* (cost, races, time zones, privacy promises), not *what*. Delete ones that restate the next line ("// Update local cache", "// Delete tenant doc").
+- [ ] No over-defensive code: `typeof` checks or guards on values that can't be missing in context. Keep `?.` and `|| ''` for Firestore data, since older docs can lack fields. An empty `catch {}` is fine only for best-effort cleanup; anything else must report.
+- [ ] Code follows the patterns already in the repo, not a pasted-in generic style.
 - [ ] Keep escaping intact while refactoring. Rerun the XSS test.
 - [ ] Syntax-check the module script after big edits:
   ```bash

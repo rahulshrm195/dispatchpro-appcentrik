@@ -452,9 +452,18 @@ const app2 = initializeApp({
 const auth2 = getAuth(app2);
 
 // ─── VERSION ─────────────────────────────────────────────────────────────────
-const APP_VERSION = 'v1.3.37';
+const APP_VERSION = 'v1.3.38';
 const APP_BUILD   = '6 Dec 2026';
 const CHANGELOG = [
+  {
+    version: 'v1.3.38',
+    date: '6 Dec 2026',
+    tag: 'Reliability',
+    changes: [
+      'If orders, customers, notes or the team list fail to load (for example on a weak signal), a red message now says so instead of showing an incomplete list',
+      'These failures are also reported to AppCentrik automatically, so problems get fixed before you call'
+    ]
+  },
   {
     version: 'v1.3.37',
     date: '6 Dec 2026',
@@ -1404,7 +1413,6 @@ function showApp() {
   const tenantEl = document.getElementById('topbarTenant');
   if (tenantEl && currentProfile.tenantName) tenantEl.textContent = currentProfile.tenantName;
   setupApp();
-  // Request notification permission for manager and floor
   if (['manager','floor'].includes(currentProfile.role)) {
     requestNotificationPermission();
   }
@@ -1573,7 +1581,7 @@ async function doLogout() {
   doneCache = []; doneHasMore = false; donePageCount = 1;
   historyLoadedFrom = 0; historyQueue = null;
   ordersCache = []; historyCache = []; allOrdersCache = []; customersCache = []; usersCache = []; tenantsCache = []; laminatesCache = []; notesCache = [];
-  custHistoryLoaded.clear(); usersLoaded = false; orderFormDataLoaded = false;
+  custHistoryLoaded.clear(); loadErrorsShown.clear(); usersLoaded = false; orderFormDataLoaded = false;
   // Clear every on-device cache on logout so the next login (maybe another business) starts clean
   sessionStorage.clear();
   clearSyncStores();
@@ -1701,7 +1709,6 @@ function switchTab(i) {
   document.querySelectorAll('.tab-item').forEach((t,j)=>t.classList.toggle('active',j===i));
   renderTab(i);
   updateFAB(i);
-  // Mark notes as read when Notes tab is opened
   if (tab.view === renderNotes) markNotesRead();
 }
 
@@ -1763,6 +1770,20 @@ function logError(kind, err, extra = {}) {
 }
 window.addEventListener('error', e => logError('crash', e.error || e.message, { src: e.filename, line: e.lineno }));
 window.addEventListener('unhandledrejection', e => logError('unhandled', e.reason));
+
+// A background load or live listener failed. Report it to the Errors tab and, when
+// msg is given, tell the user once per session so an incomplete list is never shown
+// as if it were complete.
+const RETRY_HINT = 'Check your connection, then close and reopen the app.';
+const loadErrorsShown = new Set();
+function reportLoadError(kind, e, msg) {
+  console.log(`${kind}:`, e?.message);
+  if (!currentUser) return; // listeners closing during logout
+  logError(kind, e);
+  if (!msg || loadErrorsShown.has(kind)) return;
+  loadErrorsShown.add(kind);
+  showToast(`${msg} ${RETRY_HINT}`, 'error');
+}
 
 // ─── ORDER STATUS WRITES ──────────────────────────────────────────────────────
 // One place for every status change: blocks double taps, and explains failures
@@ -1841,7 +1862,7 @@ function subscribeTenantSettings() {
       closeForm();
       showToast('Order creation has been turned off for Godown Staff');
     }
-  }, e => console.log('Tenant settings listener error:', e.message));
+  }, e => reportLoadError('tenant-listener', e, "Couldn't load this business's settings."));
 }
 
 function subscribeOrders() {
@@ -1896,7 +1917,6 @@ function subscribeOrders() {
     if (!isFirstLoad && currentProfile) {
       const newCount = newCache.filter(isAlertNew).length;
       const acceptedCount = newCache.filter(o=>o.status==='accepted').length;
-      // Notify manager when new order arrives
       if (currentProfile.role === 'manager' && newCount > prevNewCount) {
         const diff = newCount - prevNewCount;
         sendNotification(
@@ -1904,7 +1924,6 @@ function subscribeOrders() {
           `${plural(newCount, 'order')} waiting to be accepted`
         );
       }
-      // Notify floor when order is accepted
       if (currentProfile.role === 'floor' && acceptedCount > prevAcceptedCount) {
         const diff = acceptedCount - prevAcceptedCount;
         sendNotification(
@@ -1927,7 +1946,7 @@ function subscribeOrders() {
     }
     rebuildAllOrders();
     refreshCurrentTab();
-  });
+  }, e => reportLoadError('orders-listener', e, 'Orders stopped updating.'));
 }
 
 function usesHistory() {
@@ -1987,7 +2006,7 @@ async function moveOrderToHistory(id) {
     setHistory([{ id: s.id, ...data }, ...historyCache]);
     refreshCurrentTab();
   } catch(e) {
-    console.log('Move to history error:', e.message);
+    reportLoadError('move-to-history', e, 'A finished order may be missing from the list.');
   }
 }
 
@@ -2034,7 +2053,7 @@ function loadHistory() {
       refreshCurrentTab();
       console.log(`History: ${fresh ? 'delta' : 'full'} sync, ${fetchedDocs.length} doc reads, ${historyCache.length} in memory`);
     } catch(e) {
-      console.log('History load error:', e.message);
+      reportLoadError('history-load', e, "Couldn't load past orders, so lists and reports may be incomplete.");
     }
   })();
   return historyQueue;
@@ -2076,7 +2095,7 @@ function subscribeDone() {
     doneCache = snap.docs.map(d => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) })).filter(o => o.status === 'dispatched');
     rebuildAllOrders();
     refreshCurrentTab();
-  }, e => console.log('Done tab listener error:', e.message));
+  }, e => reportLoadError('done-listener', e, "Couldn't load dispatched orders."));
 }
 
 // ─── ON-DEVICE SYNC (customers, laminates) ────────────────────────────────────
@@ -2133,7 +2152,7 @@ async function subscribeCustomers() {
     customersCache = docs.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
     refreshCurrentTab();
   } catch(e) {
-    console.log('Customers load error:', e.message);
+    reportLoadError('customers-load', e, "Couldn't load customers.");
   }
 }
 
@@ -2143,7 +2162,7 @@ async function subscribeLaminates() {
     const docs = await syncCollection('laminates', ['createdAt']);
     laminatesCache = docs.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
   } catch(e) {
-    console.log('Laminates load error:', e.message);
+    reportLoadError('laminates-load', e); // only affects name suggestions
   }
 }
 
@@ -2159,9 +2178,7 @@ function ensureOrderFormData() {
 async function saveLaminateIfNew(name) {
   if (!name || !name.trim()) return;
   const clean = name.trim().toUpperCase();
-  // Check cache first — skip if already known
   if (laminatesCache.find(l => l.name.toUpperCase() === clean)) return;
-  // Save to Firestore silently in background
   try {
     const ref = await addDoc(collection(db, 'tenants', currentTenantId, 'laminates'), {
       name: clean,
@@ -2172,7 +2189,7 @@ async function saveLaminateIfNew(name) {
       .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
     patchSyncStore('laminates', laminatesCache);
   } catch(e) {
-    // Silent fail — don't interrupt order creation
+    reportLoadError('laminate-save', e); // don't interrupt order creation
   }
 }
 
@@ -2186,7 +2203,7 @@ async function loadUsers() {
     refreshCurrentTab();
   } catch(e) {
     usersLoaded = false; // retry on next visit
-    console.log('Users load error:', e.message);
+    reportLoadError('users-load', e, "Couldn't load the team list.");
   }
 }
 
@@ -2226,7 +2243,6 @@ window.saveEditUser = async (uid) => {
   btn.disabled = true; btn.textContent = 'Saving...';
   try {
     await updateDoc(doc(db, 'users', uid), { name });
-    // Update local cache
     usersCache = usersCache.map(u => u.uid === uid ? { ...u, name } : u);
     closeForm();
     showToast('Name updated');
@@ -2281,7 +2297,7 @@ function subscribeNotes() {
     if (window._tabs && window._tabs[currentTab]?.view === renderNotes) {
       renderTab(currentTab);
     }
-  });
+  }, e => reportLoadError('notes-listener', e, "Couldn't load notes."));
 }
 
 function renderNotes() {
@@ -2872,7 +2888,6 @@ function renderReports() {
   let chartSubtitle = '';
 
   if (dayCount <= 30) {
-    // Daily bars
     chartLabels = dates.map(formatDateShort);
     chartOrders = dates.map(d => activeOrders.filter(o => isSameDate(o.createdAt, d)).length);
     chartSheets = dates.map(d => activeOrders.filter(o => isSameDate(o.createdAt, d))
@@ -3303,7 +3318,6 @@ window.confirmCancelOrder = async (id) => {
     });
     closeForm();
     showToast('Order cancelled');
-    // Offer smart reorder
     setTimeout(() => {
       const reorder = confirm('Would you like to create a new order with the same items?');
       if (reorder) openSmartReorder(o);
@@ -3321,7 +3335,6 @@ window.openSmartReorder = (o) => {
     : { laminate:i.laminate, qty:String(i.qty), type:'item' });
   if (!newOrderItems.filter(i=>i.type!=='separator').length) newOrderItems = [{ laminate:'', qty:'', type:'item' }];
   document.getElementById('formContent').innerHTML = buildNewOrderForm();
-  // Pre-select customer
   setTimeout(() => {
     const c = customersCache.find(x=>x.phone===o.customer?.phone);
     if (c) {
@@ -3331,7 +3344,6 @@ window.openSmartReorder = (o) => {
       document.getElementById('nof-selected-label').textContent = c.name + ' · ' + c.phone;
       document.getElementById('nof-selected').style.display = 'flex';
     }
-    // Pre-select source
     if (o.source) { document.getElementById('nof-source').value = o.source; selectSource(o.source); }
   }, 100);
   document.getElementById('formModal').classList.add('open');
@@ -3658,7 +3670,6 @@ function buildNewOrderForm() {
 
 function buildItemRow(i) {
   const item = newOrderItems[i];
-  // Separator row
   if (item.type === 'separator') {
     return `<div id="item-row-${i}" style="display:flex;align-items:center;gap:8px;margin:6px 0;">
       <div style="flex:1;height:1px;background:var(--border2);"></div>
@@ -3670,7 +3681,6 @@ function buildItemRow(i) {
       <button class="item-del" onclick="removeItem(${i})" style="background:var(--bg3);border-color:var(--border2);color:var(--text2);" aria-label="Remove">${icon('x')}</button>
     </div>`;
   }
-  // Normal item row
   return `<div class="item-row" id="item-row-${i}">
     <div class="lam-wrap">
       <input class="form-input" style="width:100%;margin-bottom:0;" placeholder="Laminate name / code"
@@ -3714,7 +3724,6 @@ window.selectLaminate = (i, name) => {
 };
 
 function parsePhone(raw) {
-  // Strip everything except digits
   let digits = raw.replace(/\D/g, '');
   // Remove country code 91 if present and result is 12 digits
   if (digits.length === 12 && digits.startsWith('91')) digits = digits.slice(2);
@@ -3746,7 +3755,6 @@ window.addItem = () => {
   syncItemsFromDOM();
   newOrderItems.push({ laminate:'', qty:'', type:'item' });
   document.getElementById('itemsList').innerHTML = newOrderItems.map((_,i)=>buildItemRow(i)).join('');
-  // Auto focus and open keyboard on new row
   const newIndex = newOrderItems.length - 1;
   setTimeout(() => {
     const el = document.getElementById('item-lam-' + newIndex);
@@ -3849,7 +3857,6 @@ window.submitNewOrder = async () => {
   let customer;
 
   if (newCustVisible) {
-    // Adding a brand new customer
     if (!newCustName || !newCustPhoneRaw) { showErr('orderErr','Enter customer name and phone'); return; }
     const newCustPhone = parsePhone(newCustPhoneRaw);
     if (newCustPhone.length !== 10) { showErr('orderErr','Enter a valid 10-digit phone number'); return; }
@@ -3866,7 +3873,6 @@ window.submitNewOrder = async () => {
     patchSyncStore('customers', customersCache);
     customer = { name:newCustName, phone:newCustPhone };
   } else if (custId) {
-    // Existing customer selected
     const c = customersCache.find(x=>x.id===custId);
     customer = { name:c.name, phone:c.phone };
   } else { showErr('orderErr','Please select or add a customer'); return; }
@@ -3874,7 +3880,6 @@ window.submitNewOrder = async () => {
   const items = newOrderItems.filter(i=>i.type==='separator'||(i.laminate?.trim()&&i.qty));
   const realItems = items.filter(i=>i.type!=='separator');
   if (!realItems.length) { showErr('orderErr','Add at least one laminate item'); return; }
-  // realItems check already done above
 
   const btn = document.getElementById('submitOrderBtn');
   btn.disabled = true; btn.textContent = 'Creating...';
@@ -4050,8 +4055,8 @@ async function ensureCustomerHistory(phone) {
     return true;
   } catch(e) {
     custHistoryLoaded.delete(phone);
-    console.log('Customer history load error:', e.message);
-    return false;
+    reportLoadError('customer-history', e);
+    return null;
   }
 }
 
@@ -4060,6 +4065,11 @@ window.openCustomerDetail = (id) => {
   if (!c) return;
   const loadingHistory = usesHistory() && !custHistoryLoaded.has(c.phone);
   if (loadingHistory) ensureCustomerHistory(c.phone).then(changed => {
+    const label = document.getElementById('cust-detail-' + id);
+    if (changed === null && label) {
+      label.innerHTML = 'Order History <span style="font-weight:400;color:var(--red);">· older orders didn\'t load</span>';
+      return;
+    }
     if (changed && document.getElementById('detailModal').classList.contains('open')
         && document.getElementById('cust-detail-' + id)) openCustomerDetail(id);
   });
@@ -4236,7 +4246,6 @@ window.saveTenantUser = async (tenantId, tenantName) => {
 };
 
 window.viewTenantUsers = async (tenantId, tenantName) => {
-  // Show modal immediately with loading state
   document.getElementById('detailContent').innerHTML = `
     <div class="modal-title">Users — ${esc(tenantName)}</div>
     <div style="text-align:center;padding:32px 0;">
@@ -4339,11 +4348,9 @@ window.deleteTenant = async (tenantId, tenantName) => {
   const btn = document.getElementById('confirmDelBtn');
   btn.disabled = true; btn.textContent = 'Deleting...';
   try {
-    // Delete all user docs for this tenant
     const usersSnap = await getDocs(query(collection(db, 'users'), where('tenantId','==',tenantId)));
     const batch = writeBatch(db);
     usersSnap.docs.forEach(d => batch.delete(d.ref));
-    // Delete tenant doc
     batch.delete(doc(db, 'tenants', tenantId));
     await batch.commit();
     closeDetail();
@@ -4372,14 +4379,11 @@ function setVersionStrings() {
 }
 setVersionStrings();
 
-// close modals on overlay click
 document.getElementById('detailModal').addEventListener('click', e => { if(e.target===document.getElementById('detailModal')) closeDetail(); });
 // Form modal — NO tap-to-close to prevent accidental data loss
 
-// enter key on login
 document.getElementById('loginPass').addEventListener('keydown', e => { if(e.key==='Enter') doLogin(); });
 
-// expose globals
 window.doLogin = doLogin;
 window.doLogout = doLogout;
 window.switchTab = switchTab;
