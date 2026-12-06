@@ -171,7 +171,8 @@ async function signUp(email) {
   const oLine = logs.office.find(l => /History:/.test(l)) || '';
   check('Reads: office reopen delta-syncs closed orders (≤3 doc reads)', /History: delta sync, [0-3] doc reads/.test(oLine), oLine);
   check('Reads: reopen uses delta sync for laminates', logHas('office', /laminates: delta sync/), (logs.office.find(l => /laminates:/.test(l)) || ''));
-  check('Fix: Orders tab opens on today after reopen (local date, not UTC)', (await office.textContent('.page-sub')).includes('Today'), await office.textContent('.page-sub'));
+  const datePill = (await office.textContent('#tbActions .tb-pill:not(.today)')).trim();
+  check('Fix: Orders tab opens on today after reopen (local date, not UTC)', datePill === 'Today', datePill);
   check('Reads: orders still shown after reopen', (await office.textContent('#mainContent')).includes('DP-2627-0001'));
 
   // ── Admin: orders, reports, users
@@ -221,13 +222,13 @@ async function signUp(email) {
   // ── Item 8: Done tab loads only the latest 20, newest first, Load more pages on
   await mgr.click('#tab-3');
   await mgr.waitForFunction(() => document.querySelectorAll('#mainContent .order-card').length >= 20, null, { timeout: 15000 });
-  const done1 = await mgr.evaluate(() => ({ n: document.querySelectorAll('#mainContent .order-card').length, txt: document.getElementById('mainContent').textContent,
+  const done1 = await mgr.evaluate(() => ({ n: document.querySelectorAll('#mainContent .order-card').length, txt: document.getElementById('appScreen').textContent,
     first: document.querySelector('#mainContent .order-card .oc-id')?.textContent }));
   check('Item 8: Done tab shows only latest 20 + Load more', done1.n === 20 && /Latest 20/.test(done1.txt) && /Load 20 more/.test(done1.txt), `${done1.n} cards`);
   check('Item 8: Done tab newest dispatch first', done1.first === 'DP-2627-0001', done1.first);
   await mgr.getByText('Load 20 more').click();
-  await mgr.waitForFunction(() => /25 completed/.test(document.getElementById('mainContent').textContent), null, { timeout: 15000 });
-  const done2 = await mgr.evaluate(() => ({ n: document.querySelectorAll('#mainContent .order-card').length, txt: document.getElementById('mainContent').textContent }));
+  await mgr.waitForFunction(() => /25 completed/.test(document.getElementById('appScreen').textContent), null, { timeout: 15000 });
+  const done2 = await mgr.evaluate(() => ({ n: document.querySelectorAll('#mainContent .order-card').length, txt: document.getElementById('appScreen').textContent }));
   check('Item 8: Load more brings the rest (25 dispatched)', done2.n === 25 && /25 completed/.test(done2.txt) && !/Load 20 more/.test(done2.txt), `${done2.n} cards`);
   check('Item 7: hostile name/laminate on Done card shown as text', done2.txt.includes('Evil & Co') && done2.txt.includes('<img src=x onerror="window.__xss=3">') && (await noXss(mgr)) === true);
   await mgr.evaluate(() => openDetail('oOld'));
@@ -344,6 +345,7 @@ async function signUp(email) {
 
   // ── Item 9: Reports range older than 60 days fetches the missing orders
   await admin.click('#tab-4'); await admin.waitForTimeout(600);
+  await admin.evaluate(() => openReportDates()); await admin.waitForSelector('#rpt-from');
   await admin.fill('#rpt-from', istDate(oldMs - 86400e3));
   await admin.evaluate(() => applyReportDates());
   await admin.waitForFunction(() => /30 ?Total orders/.test(document.getElementById('mainContent').textContent.replace(/\s+/g, ' ')), null, { timeout: 15000 }).catch(() => {});
@@ -546,6 +548,62 @@ async function signUp(email) {
   let held = null;
   await env.withSecurityRulesDisabled(async (ctx) => { const d = (await getDocs(collection(ctx.firestore(), 'tenants/acme/orders'))).docs.map(x => x.data()).find(o => o.orderId === heldId); held = d && { status: d.status, source: d.source, items: d.items.length }; });
   check('v1.3.41: order saved from the chips has status hold and source Call', held && held.status === 'hold' && held.source === 'Call' && held.items === 9, ht + ' ' + JSON.stringify(held));
+
+  // v1.3.42: one banner on every tab: title/count/buttons lifted into it, same height everywhere
+  const bannerAudit = async (pg) => pg.evaluate(async () => {
+    const out = [];
+    for (let i = 0; i < window._tabs.length; i++) {
+      if (window._tabs[i].action) continue;
+      switchTab(i); await new Promise(r => setTimeout(r, 250));
+      out.push({ tab: window._tabs[i].label, title: document.getElementById('tbTitle').textContent.trim(),
+        h: Math.round(document.getElementById('topbar').getBoundingClientRect().height),
+        leftover: !!document.querySelector('#mainContent .page-header') });
+    }
+    switchTab(0); return out;
+  });
+  const audits = {};
+  for (const who of ['office', 'admin', 'mgr', 'floor', 'sup']) {
+    const pg = await newPage('banner-' + who); await login(pg, who); await pg.waitForSelector('#tab-0', { timeout: 15000 }); await pg.waitForTimeout(1200);
+    audits[who] = await bannerAudit(pg); await pg.context().close();
+  }
+  const allTabs = Object.values(audits).flat();
+  const heights = [...new Set(allTabs.map(t => t.h))];
+  const badTabs = allTabs.filter(t => !t.title || t.leftover).map(t => t.tab);
+  check('v1.3.42: every tab of every role has its title in the banner and no leftover page header', badTabs.length === 0 && allTabs.length >= 15, `${allTabs.length} tabs; bad: ${badTabs.join(', ')}`);
+  check('v1.3.42: the banner is the same height on every tab of every role', heights.length === 1, JSON.stringify(heights));
+  // Orders date button: past date shows a Today button that jumps back
+  await office.evaluate(d => { switchTab(0); doDateFilter(d); }, istDate(Date.now())); await office.waitForTimeout(400);
+  const todayPill = (await office.textContent('#tbActions .tb-pill:not(.today)')).trim();
+  await office.evaluate(d => doDateFilter(d), istDate(tenDaysAgo)); await office.waitForTimeout(400);
+  const pastPill = (await office.textContent('#tbActions .tb-pill:not(.today)')).trim();
+  await office.click('#tbActions .tb-pill.today'); await office.waitForTimeout(400);
+  const backToday = (await office.textContent('#tbActions .tb-pill:not(.today)')).trim() === 'Today' && !(await office.locator('#tbActions .tb-pill.today').count());
+  check('v1.3.42: Orders date button reads Today, shows the past date with a Today button, and jumps back', todayPill === 'Today' && /^\d{1,2} [A-Z][a-z]{2}/.test(pastPill) && backToday, JSON.stringify({ todayPill, pastPill, backToday }));
+  // Orders search in the banner keeps focus while the list re-renders on every keystroke
+  await office.click('#tbActions [aria-label="Search"]');
+  await office.keyboard.type('plain', { delay: 60 });
+  const os = await office.evaluate(() => ({ focus: document.activeElement?.id, val: document.getElementById('tbSearch').value, searching: document.getElementById('topbar').classList.contains('searching'),
+    cards: [...document.querySelectorAll('#mainContent .order-card')].map(c => c.textContent).filter(t => !/Plain Co/.test(t)).length }));
+  await office.click('#tbSearchRow [aria-label="Close search"]');
+  const osClosed = await office.evaluate(() => !document.getElementById('topbar').classList.contains('searching') && document.getElementById('tbSearch').value === '');
+  check('v1.3.42: Orders search in the banner filters as you type without losing focus, and × closes it', os.focus === 'tbSearch' && os.val === 'plain' && os.searching && os.cards === 0 && osClosed, JSON.stringify({ ...os, osClosed }));
+  // Customers search: count, highlighted match, hostile name stays text; switching tab clears it
+  const custTab = await office.evaluate(() => window._tabs.findIndex(t => t.label === 'Customers'));
+  await office.evaluate(i => switchTab(i), custTab); await office.waitForTimeout(300);
+  await office.click('#tbActions [aria-label="Search"]'); await office.keyboard.type('evil', { delay: 40 });
+  const cs = await office.evaluate(() => ({ meta: document.querySelector('#custList .list-meta')?.textContent, mark: document.querySelector('#custList mark')?.textContent, items: document.querySelectorAll('#custList .cust-item').length }));
+  const csSafe = await noXss(office);
+  await office.evaluate(() => switchTab(0)); await office.waitForTimeout(300);
+  const csCleared = await office.evaluate(() => !document.getElementById('topbar').classList.contains('searching') && document.getElementById('tbSearch').value === '');
+  check('v1.3.42: Customers search shows "1 of N customers", highlights the match safely, and clears on tab switch', /^1 of \d+ customers$/.test(cs.meta || '') && cs.mark === 'Evil' && cs.items === 1 && csSafe === true && csCleared, JSON.stringify({ ...cs, csSafe, csCleared }));
+  // Reports date sheet: This month applies and closes the sheet
+  const ra = await newPage('reports-banner'); await login(ra, 'admin'); await ra.waitForSelector('#tab-0', { timeout: 15000 });
+  const rptTab = await ra.evaluate(() => window._tabs.findIndex(t => t.label === 'Reports'));
+  await ra.evaluate(i => switchTab(i), rptTab); await ra.waitForTimeout(400);
+  await ra.click('#tbActions .tb-pill'); await ra.click('#formContent >> text=This month'); await ra.waitForTimeout(500);
+  const rp = await ra.evaluate(() => ({ open: document.getElementById('formModal').classList.contains('open'), pill: document.querySelector('#tbActions .tb-pill')?.textContent.trim() }));
+  const monthStart = new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' }).replace(/^\d+/, '1');
+  check('v1.3.42: Reports date button opens the sheet; This month applies and closes it', !rp.open && rp.pill.startsWith(monthStart + ' –'), JSON.stringify({ ...rp, monthStart }));
 
   // No other page hit a load error during the whole run (catches false alarms, e.g. on logout)
   const KINDS = /^(tenant-listener|orders-listener|move-to-history|history-load|done-listener|customers-load|laminates-load|users-load|notes-listener|laminate-save|customer-history):/;
