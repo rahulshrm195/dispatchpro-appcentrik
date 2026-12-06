@@ -1,0 +1,11 @@
+# GitHub Pages: publish only the app. Internal notes, tests and rules stay in the
+# repo but are not served on dispatchpro.appcentrik.in.
+exclude:
+  - BACKLOG.md
+  - CLAUDE.md
+  - README.md
+  - firestore-tests
+  - e2e
+  - firestore.rules
+  - firebase.json
+  - .claude

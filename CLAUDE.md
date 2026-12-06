@@ -27,3 +27,14 @@ every merge to `main` goes straight to production.
   from a clone of the repo on their Mac.
 - Any app change that writes new fields or collections must be checked against
   the rules (manager/floor updates are restricted to specific fields).
+
+## Testing app changes
+- Browser tests: `e2e/` (see `e2e/README.md`). Real `index.html` in Chromium
+  against the Auth and Firestore emulators with the rules and CSP enforced. Run
+  `npm test` there before any release and update text selectors when UI wording
+  changes. `npm run shots` screenshots every screen for every role.
+
+## Audits and reviews
+- Use the `/app-audit` skill (`.claude/skills/app-audit/`). It holds the
+  checklists for security, Firestore cost, reliability, privacy, unslop,
+  release and testing. Copy that folder into other AppCentrik repos to reuse it.
