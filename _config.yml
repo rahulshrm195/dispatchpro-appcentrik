@@ -5,6 +5,7 @@ exclude:
   - CLAUDE.md
   - README.md
   - firestore-tests
+  - e2e
   - firestore.rules
   - firebase.json
   - .claude
